@@ -5,6 +5,8 @@ use crate::{
     lab_view::{self, LabState},
     live_view::{self, LiveState},
     model::{self, Job, OutputFormat, ResultData},
+    network_view::{self, NetworkState},
+    review_view::{self, ReviewState},
     theme::{self, Theme},
     views,
 };
@@ -18,6 +20,8 @@ enum Screen {
     Assets,
     Live,
     Catalog,
+    Network,
+    Review,
 }
 impl Screen {
     fn title(self) -> &'static str {
@@ -27,6 +31,8 @@ impl Screen {
             Self::Assets => "Asset Intelligence",
             Self::Live => "Live Web Check",
             Self::Catalog => "Rule Catalog",
+            Self::Network => "Network Monitor",
+            Self::Review => "SQL / CVE Review",
         }
     }
     fn description(self) -> &'static str {
@@ -38,6 +44,8 @@ impl Screen {
             Self::Assets => "Search and compare your imported service observations.",
             Self::Live => "Send one read-only request to an explicitly authorized endpoint.",
             Self::Catalog => "Registered review rules and their input contracts.",
+            Self::Network => "Observe your own host connection metadata; no packet capture.",
+            Self::Review => "Local source analysis and public reference metadata correlation.",
         }
     }
 }
@@ -49,6 +57,8 @@ pub struct Workbench {
     assets: AssetsState,
     live: LiveState,
     rule_filter: String,
+    network: NetworkState,
+    review: ReviewState,
     forms: Forms,
     result: Option<Arc<ResultData>>,
     pending: Option<Pending>,
@@ -68,6 +78,8 @@ impl Workbench {
             assets: AssetsState::default(),
             live: LiveState::default(),
             rule_filter: String::new(),
+            network: NetworkState::default(),
+            review: ReviewState::default(),
             forms: Forms::default(),
             result: None,
             pending: None,
@@ -225,7 +237,7 @@ impl Workbench {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new("0.3.0  /  RUST NATIVE").monospace().small().color(p.accent2));
+                    ui.label(RichText::new("0.4.0  /  RUST NATIVE").monospace().small().color(p.accent2));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
@@ -237,11 +249,14 @@ impl Workbench {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(180.0,ui.available_height()-44.0),egui::Layout::top_down(egui::Align::Min),|ui| {
                     ui.set_width(180.0);
+                    let rail_height=ui.available_height().max(80.0);
+                    egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
                     ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
                     ui.add_space(8.0);
-                    for screen in [Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Catalog] {
+                    for screen in [Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
                         ui.add_space(1.0);
                         if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
+                            if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
                             self.screen=screen;
                         }
                     }
@@ -256,6 +271,7 @@ impl Workbench {
                     }
                     ui.add_space(20.0);
                     if ui.add_enabled(self.pending.is_none(),egui::Button::new("Load synthetic demo")).clicked() {
+                        self.network.pause();
                         self.screen=Screen::Core(Page::Audit);
                         self.start(Job::Demo,ui.ctx());
                     }
@@ -264,6 +280,7 @@ impl Workbench {
                     }
                     ui.add_space(12.0);
                     ui.label(RichText::new("Local by default.\nManual authorized check only.\nSession-only workspace.").small().color(p.muted));
+                    });
                 });
                 ui.add_space(10.0);
                 ui.vertical(|ui| {
@@ -311,6 +328,8 @@ impl Workbench {
                                     Screen::Lab=>lab_view::show(ui,&mut self.lab,p),
                                     Screen::Assets=>assets_view::show(ui,&mut self.assets,p),
                                     Screen::Live=>live_view::show(ui,&mut self.live,p),
+                                    Screen::Network=>network_view::show(ui,&mut self.network,p),
+                                    Screen::Review=>review_view::show(ui,&mut self.review,p),
                                     Screen::Catalog=>{
                                         ui.label(RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS").strong().color(p.accent2));
                                         ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text("Filter by rule, source or observation").char_limit(128));

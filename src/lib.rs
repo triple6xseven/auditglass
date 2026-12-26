@@ -7,6 +7,7 @@ pub mod assets;
 pub mod browser;
 pub mod catalog;
 pub mod compare;
+pub mod exploit_refs;
 pub mod headers;
 pub mod intel;
 pub mod lab;
@@ -14,6 +15,7 @@ pub mod receipt;
 pub mod report;
 pub mod scope;
 pub mod snapshot;
+pub mod sql_review;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

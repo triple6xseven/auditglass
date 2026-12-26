@@ -192,17 +192,17 @@ pub fn parse(input: &str) -> Result<AssetInventory, &'static str> {
     });
     let mut records: Vec<AssetRecord> = Vec::new();
     for row in rows {
-        if let Some(previous) = records.last_mut() {
-            if service_key(previous) == service_key(&row) {
-                if previous.observed_at == row.observed_at {
-                    if previous != &row {
-                        return Err("conflicting asset observations at the same timestamp");
-                    }
-                } else {
-                    *previous = row;
+        if let Some(previous) = records.last_mut()
+            && service_key(previous) == service_key(&row)
+        {
+            if previous.observed_at == row.observed_at {
+                if previous != &row {
+                    return Err("conflicting asset observations at the same timestamp");
                 }
-                continue;
+            } else {
+                *previous = row;
             }
+            continue;
         }
         records.push(row);
     }

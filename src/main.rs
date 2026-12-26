@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 use auditglass::{
-    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, receipt, report, scope,
-    snapshot,
+    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, exploit_refs, receipt,
+    report, scope, snapshot, sql_review,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.3 — local defensive web evidence analysis\n",
+    "AuditGlass 0.4 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -17,6 +17,8 @@ const HELP: &str = concat!(
     "  auditglass assets --inventory FILE [--asset LABEL] [--port PORT] [--transport tcp|udp] [--product TEXT] [--observed-after UNIX_SECONDS] [--output FILE]\n",
     "  auditglass assets-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass catalog [--output FILE]\n",
+    "  auditglass sql-review --source PYTHON_FILE [--output FILE]\n",
+    "  auditglass references --metadata CSV --cves CVE_LIST [--output FILE]\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
 );
 
@@ -219,6 +221,30 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
                 take_path(&mut opts, "--output"),
                 0,
             )
+        }
+        Some("sql-review") => {
+            let mut opts = options(args, &["--source", "--output"])?;
+            let source = read_bounded(&required_file(&mut opts, "--source")?)?;
+            let result = sql_review::review(&source)?;
+            (json(&result)?, take_path(&mut opts, "--output"), 0)
+        }
+        Some("references") => {
+            let mut opts = options(args, &["--metadata", "--cves", "--output"])?;
+            let cves = take_text(&mut opts, "--cves")?.ok_or("explicit CVE list required")?;
+            if cves.len() > 16384 {
+                return Err("CVE list too large");
+            }
+            let ids: Vec<String> = cves
+                .split(|ch: char| ch.is_ascii_whitespace() || ch == ',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let input = artifact::read_text(
+                &required_file(&mut opts, "--metadata")?,
+                exploit_refs::MAX_METADATA_BYTES,
+            )?;
+            let result = exploit_refs::correlate(&input, &ids)?;
+            (json(&result)?, take_path(&mut opts, "--output"), 0)
         }
         _ => return Err("unknown command; see --help"),
     };

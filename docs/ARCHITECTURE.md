@@ -86,3 +86,16 @@ Any future change to acquisition or persistence requires a separate design decis
 **Implemented in desktop v0.3.** The live check is separated from the pure engine and desktop raw editor. The operator confirms the exact endpoint; one HEAD or GET is permitted, bounded by one request and timeouts, using normal TLS validation and no proxy, redirects, retries, cookie store, arbitrary headers or body analysis. Only HTTPS or explicit numeric loopback HTTP for the operator's laboratory is admitted. No query or fragment is accepted by this checker. The sanitized response-header subset feeds the same core rules. Cookie attribute flags are retained only through synthetic placeholders, never raw values. No payload, mutation, target discovery or automation follows.
 
 Acceptance uses an actual ephemeral loopback HTTP service, weak/hardened header controls, 302 redirect and a delayed response, plus an untrusted HTTPS certificate when available. It measures actual response-header time, exact server-side request count and the absence of leaked synthetic raw values. This is a configuration check, not a penetration-test verdict.
+
+
+## ADR 05 — Local source review and connection metadata (v0.4)
+
+The Python SQL review uses a bounded syntax tree, not regex-matching comments or executing source. A candidate dynamic query is not proof of injection; unresolved expressions remain unknown. The real SQLite contract fixture uses only finite benign ordinary names, measures actual HTTP status and row counts, and confirms that separate binding preserves results. The Rust loopback SQL checker independently evaluates status differences without reading body content.
+
+Exploit-DB is a CVE-associated exploit metadata archive, not an advisory or exploitability oracle. Our adapter correlates explicitly supplied CVEs with the operator's local CSV metadata, counts deduplicated matching records and retains supplied freshness/verification markers only. No code, link to exploit content, arbitrary file paths, titles, remote fetch, or execution. See [official metadata manual](https://www.exploit-db.com/searchsploit).
+
+Network Monitor uses connection-table observations instead of ZxcLagLab's traffic-control design. Windows and Linux backends expose endpoints/state, not actual packet payload or page identity. Use sample time, never pretend it is connection start; UDP remote stays unknown, same-IP DNS evidence can be ambiguous, and no inferred page visits. Explicitly imported bounded DNS logs are a separate evidence class. No router changes or privileged capture.
+
+## ADR 06 — Next: deterministic Audit Plan
+
+Nikto's [configuration/selection model](https://github.com/sullo/nikto/wiki/Scan-Tuning) and [reporting](https://www.cirt.net/nikto2-docs/reports.html) inspire profiles, closed typed skill selection, scope, coverage, and reports. The [official repository license](https://github.com/sullo/nikto/blob/main/README.md) restricts reuse of its rule databases; AuditGlass does not copy Nikto code or databases. Keep original tests and typed artifact contracts. A future planner should only select pre-registered checks and explicitly admitted evidence/scope, execute bounded deterministic jobs, record per-check evidence and unknowns, and never invoke arbitrary commands or automatically exploit targets.

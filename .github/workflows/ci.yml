@@ -69,6 +69,18 @@ jobs:
       - name: Real local HTTP/TLS lab (Linux)
         if: runner.os == 'Linux'
         run: python tasks/live_acceptance.py desktop/target/release/auditglass-webcheck desktop/target/live-acceptance.json
+      - name: Real SQLite lab with packaged SQL checker (Windows)
+        if: runner.os == 'Windows'
+        run: python tasks/sql_lab_acceptance.py --output desktop/target/sql-acceptance.json --checker desktop/target/release/auditglass-sqlcheck.exe
+      - name: Real SQLite lab with packaged SQL checker (Linux)
+        if: runner.os == 'Linux'
+        run: python tasks/sql_lab_acceptance.py --output desktop/target/sql-acceptance.json --checker desktop/target/release/auditglass-sqlcheck
+      - name: Real own-host connection metadata lab (Windows)
+        if: runner.os == 'Windows'
+        run: python tasks/network_acceptance.py desktop/target/release/auditglass-connections.exe desktop/target/network-acceptance.json
+      - name: Real own-host connection metadata lab (Linux)
+        if: runner.os == 'Linux'
+        run: python tasks/network_acceptance.py desktop/target/release/auditglass-connections desktop/target/network-acceptance.json
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -76,7 +88,11 @@ jobs:
           path: |
             desktop/target/release/auditglass-desktop.exe
             desktop/target/release/auditglass-webcheck.exe
+            desktop/target/release/auditglass-sqlcheck.exe
+            desktop/target/release/auditglass-connections.exe
             desktop/target/live-acceptance.json
+            desktop/target/sql-acceptance.json
+            desktop/target/network-acceptance.json
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -84,10 +100,14 @@ jobs:
           path: |
             desktop/target/release/auditglass-desktop
             desktop/target/release/auditglass-webcheck
+            desktop/target/release/auditglass-sqlcheck
+            desktop/target/release/auditglass-connections
             desktop/target/live-acceptance.json
+            desktop/target/sql-acceptance.json
+            desktop/target/network-acceptance.json
       - name: Install native headless display dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libegl1 libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libegl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcb-xkb1
       - name: Native GUI smoke (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 timeout 20s desktop/target/release/auditglass-desktop --smoke

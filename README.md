@@ -1,11 +1,11 @@
 # AuditGlass
-**v0.3.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.4.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
 ## Quick start (Windows / Kali Linux)
 
-Install Rust stable using the official [Rust installation guide](https://www.rust-lang.org/tools/install). The source targets Rust 1.85+ and edition 2024; the initial builds use Rust 1.101.0. In this directory:
+Install Rust stable using the official [Rust installation guide](https://www.rust-lang.org/tools/install). The core source targets Rust 1.90+ and edition 2024; the initial builds use Rust 1.101.0. In this directory:
 
 ```powershell
 cargo build --locked --release
@@ -31,7 +31,7 @@ cargo build --locked --manifest-path desktop/Cargo.toml --release
 .\desktop\target\release\auditglass-desktop.exe
 ```
 
-On Linux run `./desktop/target/release/auditglass-desktop` (X11 or Wayland, an OpenGL-capable system; the native file chooser uses the desktop portal, and paths may be typed manually). Requires Rust 1.95+ for egui 0.38.1; the core CLI MSRV remains 1.85. Four native themes derive palette concepts from the owner's ReflexCore and ZxcLagLab projects, with no imported C# or traffic-control code. The built-in synthetic demo needs no files.
+On Linux run `./desktop/target/release/auditglass-desktop` (X11 or Wayland, an OpenGL-capable system; the native file chooser uses the desktop portal, and paths may be typed manually). Requires Rust 1.95+ for egui 0.38.1; the core CLI MSRV is 1.90 for the pinned Tree-sitter dependency. Four native themes derive palette concepts from the owner's ReflexCore and ZxcLagLab projects, with no imported C# or traffic-control code. The built-in synthetic demo needs no files.
 
 - **Live Web Check:** one operator-approved HEAD or GET to an exact HTTPS URL, or numeric-loopback HTTP lab; verifies normal TLS, does not auto-follow redirects or retry, reads response headers only. No cookie store, credentials, proxy, query parameters, crawling or payloads. Captured cookie flags are aggregated without values. Server GET behavior may still have effects; choose HEAD and only authorized targets.
 - **HTTP Workbench:** editable bounded local request/response text, static protocol observations, exact line diff, Base64 and percent transforms. Nothing edited is sent. No automatic raw text export, clipboard or persistence.
@@ -45,6 +45,29 @@ cargo run -- assets --inventory examples/assets.json --port 443
 cargo run -- catalog
 .\desktop\target\release\auditglass-webcheck.exe --i-own-target --url http://127.0.0.1:8080/
 ```
+
+## SQL / CVE Review and Network Monitor (v0.4)
+
+- **SQL source review:** local Python AST analysis with Tree-sitter. Detects candidate dynamic query construction at method calls, literal queries with separate binding parameters, and unresolved expressions, with line/byte-column references. It does not execute source, infer receiver types or data flow, or prove injection. The real local SQLite acceptance demonstrates an ordinary apostrophe handling defect in deliberately unsafe fixture construction, and correct counts with bound parameters.
+- **Local SQL input checker:** four fixed benign ordinary names sent only to an explicitly authorized numeric loopback endpoint. Compares response statuses; no arbitrary payloads, body inspection, target discovery, redirects, repeat-on-error or credential forwarding. A status difference warrants source review; it is not confirmed SQLi.
+- **CVE reference correlation:** import the local Exploit-DB metadata CSV (e.g. `files_exploits.csv` from an authorized installation), and explicitly supply CVEs. Exact matches, deduplication, record counts, supplied verification marker, last publish date; no code, payload, exploit titles, paths, or URLs are imported into results. The [official Exploit-DB manual](https://www.exploit-db.com/searchsploit) documents the CSV metadata index. Entries are not a vulnerability assessment of an asset. No automatic download of an exploit archive is implemented.
+- **Network Monitor:** own-host Windows/Linux TCP/UDP socket metadata with explicit sampling (2s minimum while enabled), local/remote IP/port, protocol and observation timestamp. Uses OS socket tables via netstat2; Linux may fall back to bounded fixed `/proc/net` tables if the standard diagnostic interface is unavailable. No capture, redirection or router/DNS changes. UDP remote is unknown. Optional local DNS-observation JSON gives candidate domains with a 5-minute freshness window; competing names are ambiguous. A DNS observation is not a visited website and a sample timestamp is not connection start. No hidden capture or persistence; leaving the page pauses sampling.
+
+```powershell
+cargo run -- sql-review --source examples/sql_review.py
+cargo run -- references --metadata examples/exploit_refs_metadata.csv --cves CVE-2026-1234,CVE-2026-5678
+.\desktop\target\release\auditglass-sqlcheck.exe --i-own-target --url http://127.0.0.1:8080/search --parameter name
+.\desktop\target\release\auditglass-connections.exe --i-own-host
+```
+
+Actual controlled acceptance:
+
+```sh
+python tasks/sql_lab_acceptance.py --output sql-receipt.json --checker desktop/target/release/auditglass-sqlcheck
+python tasks/network_acceptance.py desktop/target/release/auditglass-connections network-receipt.json
+```
+
+The SQL harness creates a real ephemeral loopback HTTP service with a read-only in-memory SQLite fixture. Only the finite benign names are admitted to SQL. It independently checks row counts and then invokes the compiled Rust checker against each endpoint; no external traffic. The socket harness creates its own local TCP and UDP endpoints and two synthetic DNS names sharing one IP, then checks the exact endpoint/time/ambiguity contract while retaining no unrelated host connection rows.
 
 ## Chrome companion (unpacked MV3)
 
@@ -123,4 +146,4 @@ Tests include malformed headers, strict JSON shape, size limits, case identifier
 - Policy-as-data diagnostics, reproducible regression benchmarks, signed release artifacts, software bill of materials, and independently reviewed safeguards.
 - No arbitrary command or MCP execution, payload deployment, remote control, credential capture, exploitation automation, privilege escalation, or stealth/evasion. Future acquisition is bounded and explicitly authorized.
 
-For defensive header guidance, see the [OWASP Secure Headers Project](https://owasp.org/projects/secure-headers-project) and [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html). The implemented checks are intentionally limited heuristics, not an OWASP conformance claim.
+For architecture and source inspiration, see [design decisions](docs/ARCHITECTURE.md). For defensive header guidance, see the [OWASP Secure Headers Project](https://owasp.org/projects/secure-headers-project) and [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html). The implemented checks are intentionally limited heuristics, not an OWASP conformance claim.
