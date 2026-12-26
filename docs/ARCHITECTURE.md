@@ -320,3 +320,17 @@ untrusted local evidence, structurally validated but not independently
 re-executed or authenticated. Failed slots cannot be silently omitted from
 the successful bundle conversion. No background cache, discovery, network,
 credential or execution capability is introduced.
+
+
+## ADR — Bounded Java local-origin hints (v0.16.1)
+
+The Java syntax adapter may examine only an immediately preceding single
+String declaration in the same straight-line block when the query argument
+is a simple identifier and the call is directly evaluated. The analyzer
+does not follow aliases, branches, assignments or interprocedural flow.
+Literal initializers map to the existing informational literal-query kind;
+local possible assembly is still unresolved, with a specific static message.
+No new kind, severity, report schema, source storage or dependency is
+required. Review-run engine identity changes alongside the analyzer.
+The benchmark proxy retains its previous meaning; origin-description
+counts are separate and do not imply vulnerability or coverage.

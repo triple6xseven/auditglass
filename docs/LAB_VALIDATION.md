@@ -167,3 +167,25 @@ The evaluator validates the reference label hash and case count, invokes
 only the existing offline source-review entry point, emits aggregate data
 (no source text or case-by-case results), and withholds rate statistics
 and exits nonzero if any reference SQL case is unavailable.
+
+
+## 0.16.1 — local Java initializer evidence
+
+At base `cd740d2`, a synthetic four-call source had four unresolved
+observations. The updated release binary classified two as literal-source
+witnesses, added an informational assembly-origin explanation to one
+unresolved observation, and left the reassignment case unresolved. Total
+candidates stayed four and all retained informational severity. The CLI
+output contained neither the source marker nor its query text. Separate
+unit tests cover comments, direct initialization/assignment/return, nested
+calls, unrelated statements, array declarations, field references,
+multi-declarations, non-simple receivers/targets, and block boundaries.
+
+The same official OWASP Benchmark Java reference (exact upstream commit
+and label digest above) was re-run with both release binaries. All 504
+files parsed; total 421 observations in 324 cases and the original
+candidate-proxy confusion matrices were **unchanged**. The bounded adjacent
+initializer rule found zero matching reference cases. It is an incremental
+source-review usability improvement, not improved benchmark discrimination,
+general data-flow analysis, or evidence of exploitation. No Java files
+were executed and no network targets were probed.

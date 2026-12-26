@@ -67,6 +67,15 @@ def evaluate(binary: Path, corpus: Path) -> dict:
         tally["observations"] += len(observations)
         if "unresolved-query" in kinds:
             tally["unresolved_cases"] += 1
+        # These are deterministic origin descriptions, not vulnerability labels.
+        # Keep the older kind-based proxies exactly comparable. No per-file
+        # details, query values or source locations are emitted.
+        local = [item for item in observations
+                 if "immediately preceding single String initializer" in item["summary"]]
+        tally["adjacent_literal_observations"] += sum(
+            item["kind"] == "literal-query" for item in local)
+        tally["adjacent_assembly_observations"] += sum(
+            item["kind"] == "unresolved-query" for item in local)
         for label, decision in (
             ("any_candidate", bool(observations)),
             ("inline_assembly", "dynamic-sql-construction" in kinds),
@@ -95,6 +104,8 @@ def evaluate(binary: Path, corpus: Path) -> dict:
         "all_reference_sql_cases_parsed": tally["parsed"] == 504,
         "observations": tally["observations"],
         "unresolved_cases": tally["unresolved_cases"],
+        "adjacent_literal_observations": tally["adjacent_literal_observations"],
+        "adjacent_assembly_observations": tally["adjacent_assembly_observations"],
         "excluded_categories": dict(sorted(excluded.items())),
         "scores": scores,
         "elapsed_seconds": round(time.monotonic() - started, 3),

@@ -235,6 +235,50 @@ fn java_distinguishes_literal_overload_arguments_from_dynamic_or_unresolved_call
     );
 }
 
+#[test]
+fn java_local_origin_evidence_survives_cli_without_disclosing_source() {
+    let source = concat!(
+        "class Example {\n",
+        "  void review() {\n",
+        "    String IDENTIFIER_CANARY = \"QUERY_CANARY\";\n",
+        "    db.executeQuery(IDENTIFIER_CANARY);\n",
+        "    String other = \"QUERY_CANARY\" + SECRET_CANARY;\n",
+        "    db.executeQuery(other);\n",
+        "    String mutable = \"QUERY_CANARY\"; mutable = SECRET_CANARY;\n",
+        "    db.executeQuery(mutable);\n",
+        "  }\n",
+        "}\n",
+    );
+    let report = review_fixture(
+        "java",
+        source,
+        &[
+            (4, "executeQuery", LITERAL),
+            (6, "executeQuery", UNKNOWN),
+            (8, "executeQuery", UNKNOWN),
+        ],
+    );
+    let rows = report["observations"].as_array().unwrap();
+    assert!(
+        rows[0]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("literal expression")
+    );
+    assert!(
+        rows[1]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("possible string assembly")
+    );
+    assert!(
+        !rows[2]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("immediately preceding")
+    );
+}
+
 const JAVASCRIPT: &str = concat!(
     "// COMMENT_CANARY db.query('not a call');\n",
     "const note = \"STRING_CANARY db.execute('not a call')\";\n",

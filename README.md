@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.16.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.16.1 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -358,6 +358,17 @@ The original `sql-review` Python command remains compatible. MCP now
 exposes five additional read-only language-specific source review tools,
 using the same core with a smaller 256 KiB text limit and bounded output.
 No MCP tool opens a filename, runs a command or contacts a target.
+
+**Java local-origin evidence (v0.16.1):** a query identifier in a directly
+evaluated JDBC-style candidate call can now be associated with an immediately
+preceding single local `String` initializer in the same block. A literal
+initializer is reported as a literal source witness; an assembly initializer
+remains unresolved with a more specific remediation prompt. Assignments,
+nested calls, control-flow boundaries, multiple declarators, qualified
+evaluation targets and ambiguous expressions outside the narrow rule remain
+unresolved. No query values are exported and no receiver, driver binding,
+taint flow or runtime behavior is proved. The observation schema and severity
+contract remain unchanged.
 
 **Independent quality baseline:** all 504 OWASP Benchmark Java SQL cases
 were parsed. Candidate presence did not distinguish positive and negative

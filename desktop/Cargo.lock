@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "auditglass"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "csv",
  "semver",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "auditglass-desktop"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "auditglass",
  "base64 0.22.1",
