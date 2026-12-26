@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use auditglass::{
-    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, exploit_refs,
+    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
     receipt, report, scope, snapshot, sql_review,
@@ -11,7 +11,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.5 — local defensive web evidence analysis\n",
+    "AuditGlass 0.6 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -22,6 +22,7 @@ const HELP: &str = concat!(
     "  auditglass sql-review --source PYTHON_FILE [--output FILE]\n",
     "  auditglass references --metadata CSV --cves CVE_LIST [--output FILE]\n",
     "  auditglass plan --case CASE --profile web|code|inventory|full [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--source FILE] [--metadata CSV] [--cves CVE_LIST] [--assets FILE] [--output FILE]\n",
+    "  auditglass import --format cyclonedx|trivy|sarif|zap --report FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
 );
@@ -71,6 +72,18 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("import") => {
+            let mut opts = options(args, &["--format", "--report", "--output"])?;
+            let name = take_text(&mut opts, "--format")?.ok_or("missing report format")?;
+            let format = imports::Format::ALL
+                .into_iter()
+                .find(|f| f.name() == name)
+                .ok_or("unsupported report format")?;
+            let path = required_file(&mut opts, "--report")?;
+            let text = artifact::read_text(&path, imports::MAX_IMPORT_BYTES)?;
+            let report = imports::parse(format, &text)?;
+            (json(&report)?, take_path(&mut opts, "--output"), 0)
+        }
         Some("plan") => {
             let mut opts = options(
                 args,

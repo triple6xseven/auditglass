@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.5.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.6.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -172,3 +172,26 @@ header analysis, browser inventory analysis, advisory matching, Python SQL
 source review and indicator counts. They take bounded text, never paths or
 commands, and return sanitized structured evidence. There is no network
 access or remote MCP endpoint; the calling client controls the supplied data.
+
+## External Reports (v0.6)
+
+Select **External Reports** to load normalized metadata from an existing
+local report produced during your authorized review. Supported formats:
+CycloneDX JSON 1.5/1.6, Trivy JSON schema 2, SARIF 2.1.0, ZAP Traditional JSON.
+There is no need to install or run the producers inside AuditGlass.
+
+```text
+auditglass import --format cyclonedx --report sbom.json --output summary.json
+auditglass import --format sarif --report findings.sarif
+auditglass import --format trivy --report review.json
+auditglass import --format zap --report zap-report.json
+```
+
+The output contains source record counts, source-reported severity categories,
+explicit canonical CVE IDs where supported, component records, and count of
+supplied result sections. A report without results is not evidence that
+anything was checked. Counts from different formats cannot be added as unique
+vulnerabilities. No raw target URLs, filenames, original messages, secrets,
+payloads, request/response data or exploit code are exported. Import is
+bounded to 16 MiB and 500,000 JSON nodes; duplicate object keys are rejected.
+AuditGlass does not execute these external scanners or validate their findings.

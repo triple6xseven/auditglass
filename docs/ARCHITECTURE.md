@@ -130,3 +130,24 @@ The MCP adapter has separate, smaller bounds and exposes six individually
 callable read-only tools. Future imported findings must preserve confidence,
 scope and provenance, and distinguish candidate observations from confirmed
 defects. Passing a plan is not a security certification.
+
+## ADR 07 — External report adapters (v0.6)
+
+Keep the third-party producer outside the workbench, use its documented JSON
+interchange format, and admit only local explicitly selected evidence.
+The shared strict JSON boundary rejects duplicate fields, trailing data,
+excessive structure and oversized input. Format-specific code owns source
+shape validation and bounded records; the aggregate report checks its own
+severity count invariant. Source-reported severity is distinct from locally
+verified configuration findings. CVE IDs are extracted only from explicit
+supported fields and exact canonical shapes; no raw messages or URLs are
+exported. Empty result arrays and missing sections are distinguishable, but
+neither can certify the application.
+
+References: [CycloneDX specifications](https://cyclonedx.org/specification/overview/),
+[SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html),
+[Trivy reporting](https://trivy.dev/docs/latest/guide/configuration/reporting/),
+[ZAP Traditional JSON](https://www.zaproxy.org/docs/desktop/addons/report-generation/report-traditional-json/).
+The desktop retains the latest normalized summary per format only in its
+session. No merging of counts into invented distinct vulnerabilities; no
+embedded scanner binaries, privileged access, auto-fetch, or command execution.

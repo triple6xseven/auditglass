@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets_view;
 pub mod connections;
 pub mod forms;
+pub mod import_view;
 pub mod lab_view;
 pub mod live;
 pub mod live_view;

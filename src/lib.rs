@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod compare;
 pub mod exploit_refs;
 pub mod headers;
+pub mod imports;
 pub mod intel;
 pub mod lab;
 pub mod mcp;
