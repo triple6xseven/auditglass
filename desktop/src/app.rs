@@ -1,5 +1,6 @@
 use crate::{
     assets_view::{self, AssetsState},
+    case_view::{self, CaseState},
     egui::{self, RichText},
     forms::{self, Forms, Page},
     import_view::{self, ImportState},
@@ -26,6 +27,7 @@ enum Screen {
     Review,
     Plan,
     Imports,
+    Cases,
 }
 impl Screen {
     fn title(self) -> &'static str {
@@ -39,6 +41,7 @@ impl Screen {
             Self::Review => "SQL / CVE Review",
             Self::Plan => "Audit Plan",
             Self::Imports => "External Reports",
+            Self::Cases => "Case Evidence",
         }
     }
     fn description(self) -> &'static str {
@@ -56,6 +59,9 @@ impl Screen {
             Self::Imports => {
                 "Import and compare supplied report summaries without contacting targets."
             }
+            Self::Cases => {
+                "Create portable evidence snapshots and compare changes across the same case."
+            }
         }
     }
 }
@@ -71,6 +77,7 @@ pub struct Workbench {
     review: ReviewState,
     plan: PlanState,
     imports: ImportState,
+    cases: CaseState,
     forms: Forms,
     result: Option<Arc<ResultData>>,
     pending: Option<Pending>,
@@ -94,6 +101,7 @@ impl Workbench {
             review: ReviewState::default(),
             plan: PlanState::default(),
             imports: ImportState::default(),
+            cases: CaseState::default(),
             forms: Forms::default(),
             result: None,
             pending: None,
@@ -114,6 +122,12 @@ impl Workbench {
         }
         app
     }
+    /// Native smoke must actually construct valid local demo evidence, not
+    /// merely create a window and close after a few frames.
+    pub fn smoke_ready(&self) -> bool {
+        !self.error && matches!(self.result.as_deref(), Some(ResultData::Audit(_)))
+    }
+
     fn start(&mut self, job: Job, ctx: &egui::Context) {
         if self.pending.is_some() {
             return;
@@ -251,7 +265,7 @@ impl Workbench {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new("0.6.0  /  RUST NATIVE").monospace().small().color(p.accent2));
+                    ui.label(RichText::new("0.7.0  /  RUST NATIVE").monospace().small().color(p.accent2));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
@@ -267,7 +281,7 @@ impl Workbench {
                     egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
                     ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
                     ui.add_space(8.0);
-                    for screen in [Screen::Plan,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
+                    for screen in [Screen::Plan,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
                         ui.add_space(1.0);
                         if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
                             if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
@@ -346,6 +360,7 @@ impl Workbench {
                                     Screen::Review=>review_view::show(ui,&mut self.review,p),
                                     Screen::Plan=>plan_view::show(ui,&mut self.plan,p),
                                     Screen::Imports=>import_view::show(ui,&mut self.imports,p),
+                                    Screen::Cases=>case_view::show(ui,&mut self.cases,p),
                                     Screen::Catalog=>{
                                         ui.label(RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS").strong().color(p.accent2));
                                         ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text("Filter by rule, source or observation").char_limit(128));
@@ -373,6 +388,7 @@ impl eframe::App for Workbench {
         self.live.poll();
         self.plan.poll();
         self.imports.poll();
+        self.cases.poll();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

@@ -151,3 +151,19 @@ References: [CycloneDX specifications](https://cyclonedx.org/specification/overv
 The desktop retains the latest normalized summary per format only in its
 session. No merging of counts into invented distinct vulnerabilities; no
 embedded scanner binaries, privileged access, auto-fetch, or command execution.
+
+## ADR 08 — Portable case snapshots
+
+Case-build consumes explicitly selected exports from existing typed analyzers.
+Inputs must satisfy the strict JSON boundary and respective versioned schema.
+At build time, the plan's result digest and status/count/coverage relationships
+are checked. Only normalized step/status/count/digest and external summaries
+survive. Case ID is an operator label, not evidence that different producers
+reviewed the same target. Do not retain source paths, raw evidence, timestamp
+claims or arbitrary producer fields.
+
+Case snapshots are deterministic, session-oriented and create-new only.
+Comparison requires identical case IDs. It shows directional differences
+and explicit incomplete/incomparable coverage rather than counting a missing
+observation as repaired. Even a supplied CVE absent from later evidence is
+only not observed in the later source, not a proof of remediation.

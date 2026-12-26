@@ -16,7 +16,16 @@ fn main() -> eframe::Result {
     let result = eframe::run_native(
         "AuditGlass",
         options,
-        Box::new(move |cc| Ok(Box::new(Workbench::new(&cc.egui_ctx, demo, smoke)))),
+        Box::new(move |cc| {
+            let app = Workbench::new(&cc.egui_ctx, demo, smoke);
+            if smoke && !app.smoke_ready() {
+                return Err(std::io::Error::other(
+                    "native smoke could not initialize demo evidence",
+                )
+                .into());
+            }
+            Ok(Box::new(app))
+        }),
     );
     // Windows GUI subsystem has no reliable attached stderr. In smoke mode only,
     // persist a new diagnostic file for CI instead of suppressing renderer errors.

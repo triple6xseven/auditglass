@@ -124,8 +124,8 @@ impl<'de> Visitor<'de> for Strict<'_> {
     }
 }
 
-pub fn parse(format: Format, input: &str) -> Result<Report, &'static str> {
-    if input.len() > MAX_IMPORT_BYTES {
+pub(crate) fn strict_value(input: &str, max_bytes: usize) -> Result<Value, &'static str> {
+    if input.len() > max_bytes {
         return Err("report exceeds byte limit");
     }
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
@@ -135,6 +135,11 @@ pub fn parse(format: Format, input: &str) -> Result<Report, &'static str> {
         .deserialize(&mut de)
         .map_err(|_| "invalid, duplicate or oversized JSON report")?;
     de.end().map_err(|_| "trailing JSON report content")?;
+    Ok(value)
+}
+
+pub fn parse(format: Format, input: &str) -> Result<Report, &'static str> {
+    let value = strict_value(input, MAX_IMPORT_BYTES)?;
     let summary = match format {
         Format::CycloneDx => cyclonedx::parse(&value),
         Format::Trivy => trivy::parse(&value),

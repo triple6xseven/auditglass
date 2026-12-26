@@ -5,6 +5,7 @@ pub mod advisory;
 pub mod artifact;
 pub mod assets;
 pub mod browser;
+pub mod cases;
 pub mod catalog;
 pub mod compare;
 pub mod exploit_refs;

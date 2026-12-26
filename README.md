@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.6.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.7.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -195,3 +195,25 @@ vulnerabilities. No raw target URLs, filenames, original messages, secrets,
 payloads, request/response data or exploit code are exported. Import is
 bounded to 16 MiB and 500,000 JSON nodes; duplicate object keys are rejected.
 AuditGlass does not execute these external scanners or validate their findings.
+
+## Case Evidence (v0.7)
+
+Use the desktop **Case Evidence** page to explicitly combine the exported
+Audit Plan and normalized External Reports for the same case into a new
+portable JSON snapshot. Keep separate dated snapshots (no automatic file
+writing or hidden history); compare them later.
+
+```text
+auditglass case-build --case review --plan plan.json --trivy trivy-summary.json --output before.json
+auditglass case-build --case review --plan updated-plan.json --trivy updated-summary.json --output after.json
+auditglass case-compare --before before.json --after after.json
+```
+
+At case build, completed plan steps are checked against the SHA-256 of their
+admitted result JSON. Only step statuses, counts and supplied result digests
+are retained; the original evidence is not included. External sources retain
+only normalized counts and canonical CVE labels. The case itself is not a
+digital signature or attestation, and reopening it cannot reverify original
+evidence that is no longer included. A missing result or changed profile
+cannot imply that a finding was fixed. No source scanning or external network
+requests are performed by the case tools.

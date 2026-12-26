@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 use auditglass::{
-    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, exploit_refs, imports,
+    Inputs, analyze_with_advisories, artifact, assets,
+    cases::{self, CasePaths},
+    catalog, compare, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
     receipt, report, scope, snapshot, sql_review,
@@ -11,7 +13,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.6 — local defensive web evidence analysis\n",
+    "AuditGlass 0.7 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -23,6 +25,8 @@ const HELP: &str = concat!(
     "  auditglass references --metadata CSV --cves CVE_LIST [--output FILE]\n",
     "  auditglass plan --case CASE --profile web|code|inventory|full [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--source FILE] [--metadata CSV] [--cves CVE_LIST] [--assets FILE] [--output FILE]\n",
     "  auditglass import --format cyclonedx|trivy|sarif|zap --report FILE [--output FILE]\n",
+    "  auditglass case-build --case CASE [--plan FILE] [--cyclonedx FILE] [--trivy FILE] [--sarif FILE] [--zap FILE] [--output FILE]\n",
+    "  auditglass case-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
 );
@@ -72,6 +76,43 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("case-build") => {
+            let mut opts = options(
+                args,
+                &[
+                    "--case",
+                    "--plan",
+                    "--cyclonedx",
+                    "--trivy",
+                    "--sarif",
+                    "--zap",
+                    "--output",
+                ],
+            )?;
+            let case = take_text(&mut opts, "--case")?.ok_or("missing case id")?;
+            let plan = take_path(&mut opts, "--plan");
+            let mut external = Vec::new();
+            let mut expected = Vec::new();
+            for f in ["cyclonedx", "sarif", "trivy", "zap"] {
+                if let Some(p) = take_path(&mut opts, &format!("--{f}")) {
+                    external.push(p);
+                    expected.push(f);
+                }
+            }
+            let result =
+                cases::build_paths_expected(&case, &CasePaths { plan, external }, &expected)?;
+            (json(&result)?, take_path(&mut opts, "--output"), 0)
+        }
+        Some("case-compare") => {
+            let mut opts = options(args, &["--before", "--after", "--output"])?;
+            let before = cases::read_case(&required_file(&mut opts, "--before")?)?;
+            let after = cases::read_case(&required_file(&mut opts, "--after")?)?;
+            (
+                json(&cases::compare(&before, &after)?)?,
+                take_path(&mut opts, "--output"),
+                0,
+            )
+        }
         Some("import") => {
             let mut opts = options(args, &["--format", "--report", "--output"])?;
             let name = take_text(&mut opts, "--format")?.ok_or("missing report format")?;
