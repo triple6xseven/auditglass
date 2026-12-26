@@ -388,13 +388,14 @@ dependencies = [
 
 [[package]]
 name = "auditglass"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "csv",
  "semver",
  "serde",
  "serde_json",
  "sha2",
+ "toml_edit",
  "tree-sitter",
  "tree-sitter-java",
  "tree-sitter-javascript",
@@ -406,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "auditglass-desktop"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "auditglass",
  "base64 0.22.1",

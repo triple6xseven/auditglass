@@ -1,4 +1,4 @@
-//! Offline npm dependency advisory matching. Only the chosen lockfile and
+//! Offline npm and Cargo dependency advisory matching. Only the chosen lockfile and
 //! local OSV data are read; no package installation, project execution,
 //! hidden traversal, remote query or automatic download.
 use crate::theme::{self, Palette};
@@ -46,6 +46,7 @@ struct Pending {
 
 #[derive(Default)]
 pub struct ScaState {
+    ecosystem: sca::Ecosystem,
     case_id: String,
     lock: Option<PathBuf>,
     database: Option<Database>,
@@ -75,12 +76,13 @@ fn filter_rows(report: &Report, filter: &Filter) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter_map(|(index, row)| {
-            (!filter.exclude_dev || !row.dev_only).then_some(())?;
+            (!filter.exclude_dev || row.dev_only != Some(true)).then_some(())?;
             (contains(&row.package, query)
                 || contains(&row.version, query)
                 || contains(&row.advisory_id, query)
                 || row.aliases.iter().any(|alias| contains(alias, query))
-                || contains(row.severity.as_deref().unwrap_or("unknown"), query))
+                || contains(row.severity.as_deref().unwrap_or("unknown"), query)
+                || row.informational.is_some_and(|kind| contains(kind, query)))
             .then_some(index)
         })
         .collect()
@@ -120,10 +122,20 @@ impl ScaState {
     fn ready(&self) -> Result<(), &'static str> {
         scope::validate_case_id(&self.case_id)?;
         if self.lock.is_none() {
-            return Err("Choose the application's local npm package-lock.json.");
+            return Err(match self.ecosystem {
+                sca::Ecosystem::Npm => "Choose the application's local npm package-lock.json.",
+                sca::Ecosystem::Cargo => "Choose the Rust project's local Cargo.lock.",
+            });
         }
         if self.database.is_none() {
-            return Err("Choose a local OSV npm ZIP, JSON file or extracted directory.");
+            return Err(match self.ecosystem {
+                sca::Ecosystem::Npm => {
+                    "Choose a local OSV npm ZIP, JSON file or extracted directory."
+                }
+                sca::Ecosystem::Cargo => {
+                    "Choose local OSV crates.io ZIP, JSON or extracted directory."
+                }
+            });
         }
         Ok(())
     }
@@ -146,7 +158,7 @@ impl ScaState {
         let (send, receive) = mpsc::channel();
         let wake = ctx.clone();
         if std::thread::Builder::new()
-            .name("auditglass-npm-sca".into())
+            .name("auditglass-local-sca".into())
             .spawn(move || {
                 let _ = send.send(work());
                 wake.request_repaint();
@@ -174,9 +186,10 @@ impl ScaState {
             return;
         };
         let case = self.case_id.clone();
+        let ecosystem = self.ecosystem;
         self.reset_report();
         if self.spawn(ctx, Job::Audit, move || {
-            sca::audit(&case, &lock, &database).map(Work::Audited)
+            sca::audit_for(ecosystem, &case, &lock, &database).map(Work::Audited)
         }) {
             self.notice = Some((
                 "Reading the supplied lockfile and matching local advisory records…",
@@ -255,6 +268,21 @@ impl ScaState {
             }
         }
     }
+    fn switch_ecosystem(&mut self, next: sca::Ecosystem) {
+        if self.busy() || next == self.ecosystem {
+            return;
+        }
+        self.ecosystem = next;
+        // Both public archives use all.zip. Never silently carry an old
+        // lock/database path or report into an incompatible input format.
+        self.lock = None;
+        self.database = None;
+        self.reset_report();
+        self.notice = Some((
+            "Select this ecosystem's own lockfile and advisory data.",
+            false,
+        ));
+    }
     fn clear(&mut self) {
         if !self.busy() {
             self.case_id.clear();
@@ -305,26 +333,57 @@ fn controls(ui: &mut Ui, state: &mut ScaState, p: Palette) {
             p.text,
             true,
         );
+        ui.add_enabled_ui(!state.busy(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (ecosystem, label) in [
+                    (sca::Ecosystem::Npm, "npm · Node.js"),
+                    (sca::Ecosystem::Cargo, "Cargo · Rust"),
+                ] {
+                    if ui
+                        .add(egui::Button::selectable(
+                            state.ecosystem == ecosystem,
+                            label,
+                        ))
+                        .clicked()
+                    {
+                        state.switch_ecosystem(ecosystem);
+                    }
+                }
+            });
+        });
+        let npm = state.ecosystem.is_npm();
         text(
             ui,
-            "Start in your own npm application project folder. Use package-lock.json, not a Python script, package.json or node_modules folder. AuditGlass does not install dependencies.",
+            if npm {
+                "Start in your own npm application project folder. Use package-lock.json, not a Python script, package.json or node_modules folder. AuditGlass does not install dependencies."
+            } else {
+                "Start with your own Rust project's Cargo.lock v3/v4. Use the actual resolved lockfile, not Cargo.toml or a source file. Git, local/workspace and alternative registries have unknown advisory coverage. AuditGlass does not invoke Cargo."
+            },
             13.0,
             p.muted,
             false,
         );
         text(
             ui,
-            "Download a public npm OSV advisory dataset once, then choose the local ZIP/JSON or extracted directory for repeated offline audits. Official npm OSV archive:",
+            if npm {
+                "Download a public npm OSV advisory dataset once, then choose the local ZIP/JSON or extracted directory for repeated offline audits. Official npm OSV archive:"
+            } else {
+                "Choose the official crates.io OSV advisory archive or an explicit local copy. Do not mix it with the npm archive:"
+            },
             12.5,
             p.muted,
             false,
         );
         ui.add(
             Label::new(
-                RichText::new("https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip")
-                    .monospace()
-                    .size(12.0)
-                    .color(p.accent),
+                RichText::new(if npm {
+                    "https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip"
+                } else {
+                    "https://storage.googleapis.com/osv-vulnerabilities/crates.io/all.zip"
+                })
+                .monospace()
+                .size(12.0)
+                .color(p.accent),
             )
             .wrap()
             .selectable(true),
@@ -347,7 +406,12 @@ fn controls(ui: &mut Ui, state: &mut ScaState, p: Palette) {
             text(
                 ui,
                 format!(
-                    "npm package-lock.json · maximum {} MiB",
+                    "{} · maximum {} MiB",
+                    if npm {
+                        "npm package-lock.json"
+                    } else {
+                        "Cargo.lock"
+                    },
                     sca::MAX_LOCK_BYTES / (1024 * 1024)
                 ),
                 13.0,
@@ -358,8 +422,19 @@ fn controls(ui: &mut Ui, state: &mut ScaState, p: Palette) {
                 selected_file(ui, state.lock.as_deref(), p);
                 if ui.button("Choose lockfile…").clicked()
                     && let Some(path) = rfd::FileDialog::new()
-                        .set_title("Choose local npm package-lock.json")
-                        .add_filter("npm lockfile JSON", &["json"])
+                        .set_title(if npm {
+                            "Choose local npm package-lock.json"
+                        } else {
+                            "Choose local Cargo.lock"
+                        })
+                        .add_filter(
+                            if npm {
+                                "npm lockfile JSON"
+                            } else {
+                                "Cargo lockfile"
+                            },
+                            if npm { &["json"] } else { &["lock"] },
+                        )
                         .pick_file()
                 {
                     match artifact::validate_path(&path) {
@@ -374,7 +449,17 @@ fn controls(ui: &mut Ui, state: &mut ScaState, p: Palette) {
                     state.lock = None;
                 }
             });
-            text(ui, "OSV npm advisory metadata", 13.0, p.text, true);
+            text(
+                ui,
+                if npm {
+                    "OSV npm advisory metadata"
+                } else {
+                    "OSV crates.io advisory metadata"
+                },
+                13.0,
+                p.text,
+                true,
+            );
             ui.horizontal_wrapped(|ui| {
                 if let Some(db) = state.database.as_ref() {
                     text(
@@ -435,9 +520,13 @@ fn controls(ui: &mut Ui, state: &mut ScaState, p: Palette) {
             }
             ui.horizontal_wrapped(|ui| {
                 let button = egui::Button::new(
-                    RichText::new("Audit locked npm dependencies")
-                        .strong()
-                        .color(p.on_accent),
+                    RichText::new(if npm {
+                        "Audit locked npm dependencies"
+                    } else {
+                        "Audit locked Rust dependencies"
+                    })
+                    .strong()
+                    .color(p.on_accent),
                 )
                 .fill(p.accent);
                 if ui
@@ -470,7 +559,17 @@ fn controls(ui: &mut Ui, state: &mut ScaState, p: Palette) {
 }
 
 fn summary(ui: &mut Ui, report: &Report, p: Palette) {
-    text(ui, format!("Case {}", report.case_id), 18.0, p.text, true);
+    text(
+        ui,
+        format!(
+            "Case {} · {}",
+            report.case_id,
+            report.ecosystem.display_name()
+        ),
+        18.0,
+        p.text,
+        true,
+    );
     let metrics = [
         ("Parsed name/version pairs", report.unique_packages, p.text),
         ("Matched name/version pairs", report.matched_packages, AMBER),
@@ -518,6 +617,33 @@ fn summary(ui: &mut Ui, report: &Report, p: Palette) {
         p.text,
         false,
     );
+    if let Some(informational) = report.informational_match_rows {
+        text(
+            ui,
+            format!("{informational} match rows explicitly marked informational by RustSec"),
+            13.0,
+            p.muted,
+            true,
+        );
+    }
+    if let Some(selected) = report.selected_ecosystem_advisories {
+        text(
+            ui,
+            format!("{selected} active unique advisories in selected ecosystem"),
+            13.0,
+            if selected == 0 { AMBER } else { p.text },
+            true,
+        );
+        if selected == 0 {
+            text(
+                ui,
+                "No selected-ecosystem advisory records. Coverage is unavailable, not a clean audit.",
+                13.0,
+                AMBER,
+                true,
+            );
+        }
+    }
     text(
         ui,
         format!(
@@ -551,7 +677,7 @@ fn summary(ui: &mut Ui, report: &Report, p: Palette) {
     );
     text(
         ui,
-        "Unknown records and unsupported checks represent unresolved coverage. Relevant means advisory metadata names a parsed package; it does not mean an affected version matched. Withdrawn records and duplicate advisory IDs are excluded from matches; checks performed before duplicate exclusion can remain in coverage counts.",
+        "Unknown records and unsupported checks represent unresolved coverage. Relevant means advisory metadata names a parsed package; it does not mean an affected version matched. Withdrawn records and duplicate admitted advisory IDs are excluded from matches and coverage counts.",
         12.5,
         p.muted,
         false,
@@ -567,11 +693,11 @@ fn summary(ui: &mut Ui, report: &Report, p: Palette) {
     }
     text(ui, report.coverage_note, 13.0, p.muted, false);
 }
-fn dev_label(dev_only: bool) -> &'static str {
-    if dev_only {
-        "All recorded occurrences marked dev-only"
-    } else {
-        "Not all recorded occurrences marked dev-only"
+fn dev_label(dev_only: Option<bool>) -> &'static str {
+    match dev_only {
+        Some(true) => "All recorded occurrences marked dev-only",
+        Some(false) => "Not all recorded occurrences marked dev-only",
+        None => "Dependency kind unknown (not in lockfile)",
     }
 }
 fn finding_table(
@@ -687,6 +813,15 @@ fn selected_finding(ui: &mut Ui, item: &Finding, p: Palette) {
         p.muted,
         false,
     );
+    if let Some(category) = item.informational {
+        text(
+            ui,
+            format!("Informational advisory: {category} (supplied metadata)"),
+            12.5,
+            AMBER,
+            true,
+        );
+    }
     text(ui, "Advisory ID", 12.5, p.muted, true);
     text(ui, &item.advisory_id, 14.0, p.text, true);
     text(
@@ -747,7 +882,11 @@ fn results(ui: &mut Ui, state: &mut ScaState, p: Palette) {
             .clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .set_title("Create normalized dependency audit")
-                .set_file_name("auditglass-npm-sca.json")
+                .set_file_name(if report.ecosystem.is_npm() {
+                    "auditglass-npm-sca.json"
+                } else {
+                    "auditglass-cargo-sca.json"
+                })
                 .add_filter("JSON report", &["json"])
                 .save_file()
         {
@@ -771,10 +910,20 @@ fn results(ui: &mut Ui, state: &mut ScaState, p: Palette) {
                     .hint_text("Package, version, advisory ID, alias or severity")
                     .desired_width(ui.available_width()),
             );
-            ui.checkbox(
-                &mut state.filter.exclude_dev,
-                "Exclude pairs marked dev-only",
-            );
+            if report.ecosystem.is_npm() {
+                ui.checkbox(
+                    &mut state.filter.exclude_dev,
+                    "Exclude pairs marked dev-only",
+                );
+            } else {
+                text(
+                    ui,
+                    "Dependency kind unavailable from Cargo.lock.",
+                    12.5,
+                    p.muted,
+                    false,
+                );
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Apply filter").clicked() {
                     state.apply_filter(ui.ctx());
@@ -791,7 +940,9 @@ fn results(ui: &mut Ui, state: &mut ScaState, p: Palette) {
                 "{} / {} match rows shown · {}",
                 state.visible.len(),
                 report.findings.len(),
-                if state.applied.exclude_dev {
+                if !report.ecosystem.is_npm() {
+                    "dependency kind unknown"
+                } else if state.applied.exclude_dev {
                     "dev-only hidden"
                 } else {
                     "all dependency flags"
@@ -836,10 +987,20 @@ pub fn show(ui: &mut Ui, state: &mut ScaState, p: Palette) {
         p.accent2,
         true,
     );
-    text(ui, "npm Dependency Audit", 26.0, p.text, true);
     text(
         ui,
-        "Compare exact locked npm package versions against supplied OSV advisory metadata. No network or dependency installation.",
+        if state.ecosystem.is_npm() {
+            "npm Dependency Audit"
+        } else {
+            "Cargo Dependency Audit"
+        },
+        26.0,
+        p.text,
+        true,
+    );
+    text(
+        ui,
+        "Compare locked package versions against the explicitly selected OSV ecosystem. No network or dependency installation.",
         14.0,
         p.muted,
         false,
@@ -862,16 +1023,20 @@ mod tests {
             package: name.into(),
             version: "1.2.3".into(),
             occurrences: 2,
-            dev_only,
+            dev_only: Some(dev_only),
             advisory_id: id.into(),
             aliases: vec!["CVE-2026-1234".into()],
             severity: severity.map(str::to_owned),
+            informational: None,
             fixed_in: vec!["1.2.4".into()],
         }
     }
     fn fixture() -> Report {
         Report {
             schema: 1,
+            ecosystem: sca::Ecosystem::Npm,
+            selected_ecosystem_advisories: None,
+            informational_match_rows: None,
             case_id: "case-lab".into(),
             lock_records: 5,
             unknown_lock_records: 1,
@@ -1009,6 +1174,42 @@ mod tests {
             assert!(drawn > 0 && drawn <= 12, "laid out {drawn} of 100000");
         }
     }
+    #[test]
+    fn ecosystem_switch_clears_incompatible_inputs_and_unknown_role_is_visible() {
+        let mut state = ScaState {
+            case_id: "case-lab".into(),
+            lock: Some(PathBuf::from("package-lock.json")),
+            database: Some(Database {
+                path: PathBuf::from("all.zip"),
+                directory: false,
+            }),
+            report: Some(Arc::new(fixture())),
+            ..ScaState::default()
+        };
+        state.switch_ecosystem(sca::Ecosystem::Cargo);
+        assert!(state.lock.is_none() && state.database.is_none() && state.report.is_none());
+        assert_eq!(state.case_id, "case-lab");
+        let mut report = fixture();
+        report.ecosystem = sca::Ecosystem::Cargo;
+        report.schema = 2;
+        report.selected_ecosystem_advisories = Some(2);
+        report.informational_match_rows = Some(0);
+        for finding in &mut report.findings {
+            finding.dev_only = None;
+        }
+        assert_eq!(
+            filter_rows(
+                &report,
+                &Filter {
+                    query: String::new(),
+                    exclude_dev: true
+                }
+            ),
+            vec![0, 1]
+        );
+        assert!(dev_label(None).contains("unknown"));
+    }
+
     #[test]
     fn headless_onboarding_and_match_details_do_not_start_a_worker() {
         let p = crate::theme::Theme::NetworkStudio.palette();

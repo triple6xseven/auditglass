@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.16.1 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.17.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -471,7 +471,7 @@ run cannot silently export a successful-looking bundle. On CLI, a run with
 failed slots still emits its report and exits nonzero. The application bundle
 continues to contain only normalized results, without raw input fingerprints.
 
-## Dependency Audit (v0.16)
+## Dependency Audit (v0.17: npm + Cargo)
 
 **Windows:** download the `auditglass-desktop-windows-x64` artifact from
 the latest successful [GitHub Actions run](https://github.com/triple6xseven/auditglass/actions),
@@ -493,6 +493,7 @@ For npm projects:
 Core CLI:
 ```sh
 auditglass sca --case APP --lock package-lock.json --osv all.zip --output dependency-audit.json
+auditglass sca --case RUST --ecosystem cargo --lock Cargo.lock --osv crates-io-all.zip --output cargo-audit.json
 ```
 
 The [OSV format specification](https://ossf.github.io/osv-schema/) defines
@@ -505,3 +506,26 @@ is a dependency remediation lead, not proof of installation, exploitability,
 runtime reachability or complete coverage. Fix endpoints do not assure that
 an upgrade resolves every advisory. No source code or package execution,
 network requests, or automatic modifications occur during the audit.
+
+
+### Rust / Cargo dependency audit (v0.17)
+
+Select **Cargo · Rust** in Dependency Audit or explicitly pass
+`--ecosystem cargo`. Supply a local Cargo.lock v3/v4 and the matching
+[public crates.io OSV archive](https://storage.googleapis.com/osv-vulnerabilities/crates.io/all.zip)
+(the app never downloads it automatically). Legacy npm CLI and JSON schema
+1 stay unchanged; the Cargo result uses schema 2 with explicit ecosystem,
+selected-ecosystem coverage, and `dev_only: null` because Cargo.lock does
+not determine dependency kind. RustSec's allowlisted informational category
+(unmaintained/unsound/notice) is retained if explicitly supplied and
+consistent across matching affected entries. Unclassified matches are
+not called confirmed vulnerabilities.
+
+Registry origin, installed checksum, features and reachability are not
+verified. Only the canonical declared crates.io index sources are admitted;
+Git, local/workspace, alternative registry, ambiguous identities and
+malformed records count as unknown. OSV uses crate-name normalization and
+SemVer identity/ranges; other ecosystem/Git evidence is not silently
+converted. No package is downloaded or executed by this audit. Result
+size and evaluation work are bounded, and withdrawn duplicates are
+excluded. See [the real lockfile validation](docs/LAB_VALIDATION.md#017--cargo-lockfile-advisory-validation).

@@ -33,11 +33,11 @@ const HELP: &str = concat!(
     "  auditglass bundle-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass review-run --case CASE [--map FILE] [--reuse RUN] --input ID source|config FORMAT ROUTE|- FILE ... [--output FILE]\n",
     "  auditglass review-bundle --run FILE [--output FILE]\n",
-    "  auditglass sca --case CASE --lock FILE --osv FILE_OR_DIRECTORY [--output FILE]\n",
+    "  auditglass sca --case CASE [--ecosystem npm|cargo] --lock FILE --osv FILE_OR_DIRECTORY [--output FILE]\n",
     "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
-    "SCA matches locked npm dependencies against supplied local OSV metadata only; it performs no registry queries, installation or runtime assessment.\n",
+    "SCA matches locked npm or crates.io dependencies against supplied local OSV metadata only; it performs no registry queries, installation or runtime assessment.\n",
 );
 
 type Opts = BTreeMap<String, OsString>;
@@ -263,7 +263,14 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
         Some("sca") => {
-            let mut opts = options(args, &["--case", "--lock", "--osv", "--output"])?;
+            let mut opts = options(
+                args,
+                &["--case", "--ecosystem", "--lock", "--osv", "--output"],
+            )?;
+            let ecosystem = match take_text(&mut opts, "--ecosystem")? {
+                Some(name) => sca::Ecosystem::from_cli(&name).ok_or("unsupported SCA ecosystem")?,
+                None => sca::Ecosystem::Npm,
+            };
             let case = evidence_id(opts.remove("--case"))?;
             let lock = evidence_file(opts.remove("--lock"))?;
             let database = evidence_file(opts.remove("--osv"))?;
@@ -271,7 +278,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
                 .remove("--output")
                 .map(|value| evidence_file(Some(value)))
                 .transpose()?;
-            let result = sca::audit(&case, &lock, &database)?;
+            let result = sca::audit_for(ecosystem, &case, &lock, &database)?;
             (json(&result)?, output, 0)
         }
         Some("review-run") => {

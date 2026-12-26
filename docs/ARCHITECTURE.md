@@ -334,3 +334,25 @@ No new kind, severity, report schema, source storage or dependency is
 required. Review-run engine identity changes alongside the analyzer.
 The benchmark proxy retains its previous meaning; origin-description
 counts are separate and do not imply vulnerability or coverage.
+
+
+## ADR — Explicit Cargo SCA and bounded shared matcher (v0.17)
+
+Do not add another independent detector framework. Keep the existing
+offline OSV streaming loader, duplicate accounting and matching engine.
+Explicit ecosystem selection isolates registry identities; Cargo.lock
+v3/v4 is parsed by bounded TOML input with an ordinary recursion-limited
+parser, not by executing the package manager. Preserve the npm schema 1
+serialization. Cargo schema 2 adds ecosystem coverage, nullable dependency
+kind and explicitly supplied RustSec informational classifications. Follow
+[OSV crates.io spelling semantics](https://google.github.io/osv.dev/post-v1-query/)
+and [Cargo's registry identity rules](https://doc.rust-lang.org/cargo/reference/registry-index.html);
+ambiguous normalized lock identities remain unknown. Unknown formats/ranges
+and conflicting classifications are not guessed.
+
+The common evaluator charges range-event work as well as comparison
+pairs and bounds projected result allocation (including aliases and fix
+endpoints). No source URLs, checksums, raw advisory bodies, Git histories
+or exploit content are returned. Withdrawn records without affected rows
+are admitted for duplicate exclusion. The normalized match count is not
+a distinct vulnerability count or proof of reachability.

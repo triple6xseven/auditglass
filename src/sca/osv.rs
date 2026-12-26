@@ -1,9 +1,9 @@
-//! Offline OSV v1 subset for explicitly supplied npm identities and SemVer.
+//! Offline OSV v1 subset for explicitly supplied npm/crates.io identities and SemVer.
 //! https://ossf.github.io/osv-schema/#affectedranges-events-fields
 //! Only exact enumerations and recognized numeric SemVer timelines are
 //! evaluated. No repository graph, registry, advisory details or URLs are
 //! fetched or retained, and a match does not establish runtime reachability.
-use super::{Advisory, Affected, Evaluation, Event, SemverRange, valid_package};
+use super::{Advisory, Affected, Ecosystem, Evaluation, Event, SemverRange};
 use semver::Version;
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -142,12 +142,20 @@ fn same_precedence(a: &Event, b: &Event) -> bool {
     }
 }
 
-fn parse_events(value: &Value, budget: &mut Budget) -> Result<Option<SemverRange>, &'static str> {
+fn parse_events_for(
+    value: &Value,
+    budget: &mut Budget,
+    selected: Ecosystem,
+) -> Result<Option<SemverRange>, &'static str> {
     // Invalid fields/ranges are coverage gaps rather than a negative match.
     let Some(range) = value.as_object() else {
         return Ok(None);
     };
-    if range.get("type").and_then(Value::as_str) != Some("SEMVER") {
+    let kind = range.get("type").and_then(Value::as_str);
+    // OSV's crates.io ecosystem comparator is SemVer. Require the exact
+    // canonical SemVer syntax at every endpoint; other ecosystem versions
+    // and Git commit ranges remain unknown, including npm ECOSYSTEM.
+    if kind != Some("SEMVER") && !(selected == Ecosystem::Cargo && kind == Some("ECOSYSTEM")) {
         return Ok(None);
     }
     let Some(raw) = range
@@ -228,7 +236,11 @@ fn parse_events(value: &Value, budget: &mut Budget) -> Result<Option<SemverRange
     }))
 }
 
-fn parse_affected(value: &Value, budget: &mut Budget) -> Result<Option<Affected>, &'static str> {
+fn parse_affected(
+    value: &Value,
+    budget: &mut Budget,
+    selected: Ecosystem,
+) -> Result<Option<Affected>, &'static str> {
     let row = value.as_object().ok_or("invalid OSV affected entry")?;
     let Some(package) = row.get("package") else {
         // OSV can describe a Git-only entry without a package. Do not infer
@@ -241,19 +253,35 @@ fn parse_affected(value: &Value, budget: &mut Budget) -> Result<Option<Affected>
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.len() <= 1024)
         .ok_or("invalid OSV package ecosystem")?;
-    if ecosystem != "npm" {
+    if ecosystem != selected.display_name() {
         return Ok(None);
     }
     let name = package
         .get("name")
         .and_then(Value::as_str)
-        .filter(|s| valid_package(s))
-        .ok_or("unsupported npm advisory package identity")?;
+        .filter(|s| selected.valid_name(s))
+        .ok_or("unsupported selected-ecosystem advisory package identity")?;
     let mut result = Affected {
-        name: name.to_owned(),
+        name: selected.lookup_key(name).into_owned(),
         versions: Vec::new(),
         ranges: Vec::new(),
         unsupported: false,
+        informational: if selected == Ecosystem::Cargo {
+            // RustSec may supply informational advisories that are not
+            // confirmed vulnerabilities (e.g. unmaintained libraries).
+            match row
+                .get("database_specific")
+                .and_then(|v| v.get("informational"))
+                .and_then(Value::as_str)
+            {
+                Some("unmaintained") => Some("unmaintained"),
+                Some("unsound") => Some("unsound"),
+                Some("notice") => Some("notice"),
+                _ => None,
+            }
+        } else {
+            None
+        },
     };
 
     if let Some(versions) = row.get("versions") {
@@ -265,9 +293,9 @@ fn parse_affected(value: &Value, budget: &mut Budget) -> Result<Option<Affected>
                     // to the precedence-based ranges. Never retain arbitrary
                     // strings (including Git tags or non-npm version syntax).
                     if let Some(s) = v.as_str()
-                        && version(s).is_some_and(|parsed| parsed.to_string() == s)
+                        && let Some(parsed) = version(s).filter(|parsed| parsed.to_string() == s)
                     {
-                        result.versions.push(s.to_owned());
+                        result.versions.push(selected.version_key(&parsed));
                     } else {
                         result.unsupported = true;
                     }
@@ -284,7 +312,7 @@ fn parse_affected(value: &Value, budget: &mut Budget) -> Result<Option<Affected>
             Some(ranges) => {
                 budget.charge(ranges.len())?;
                 for range in ranges {
-                    if let Some(parsed) = parse_events(range, budget)? {
+                    if let Some(parsed) = parse_events_for(range, budget, selected)? {
                         result.ranges.push(parsed);
                     } else {
                         // ECOSYSTEM and GIT cannot be compared locally by
@@ -302,7 +330,7 @@ fn parse_affected(value: &Value, budget: &mut Budget) -> Result<Option<Affected>
     Ok(Some(result))
 }
 
-pub(super) fn parse(value: &Value) -> Result<Advisory, &'static str> {
+pub(super) fn parse_for(value: &Value, selected: Ecosystem) -> Result<Advisory, &'static str> {
     let root = value.as_object().ok_or("OSV advisory must be an object")?;
     if let Some(schema) = root.get("schema_version")
         && !schema
@@ -351,15 +379,20 @@ pub(super) fn parse(value: &Value) -> Result<Advisory, &'static str> {
         Some("CRITICAL") => Some("critical".to_owned()),
         _ => None,
     };
-    let rows = root
-        .get("affected")
-        .and_then(Value::as_array)
-        .filter(|a| a.len() <= MAX_AFFECTED)
-        .ok_or("invalid or oversized OSV affected list")?;
+    // A withdrawn OSV record can legitimately omit affected. Admit its
+    // valid identity so a conflicting duplicate is quarantined, not matched.
+    let rows: &[Value] = match root.get("affected") {
+        None if withdrawn => &[],
+        Some(value) => value
+            .as_array()
+            .filter(|a| a.len() <= MAX_AFFECTED)
+            .ok_or("invalid or oversized OSV affected list")?,
+        None => return Err("invalid or oversized OSV affected list"),
+    };
     budget.charge(rows.len())?;
     let mut affected = Vec::new();
     for row in rows {
-        if let Some(row) = parse_affected(row, &mut budget)? {
+        if let Some(row) = parse_affected(row, &mut budget, selected)? {
             affected.push(row);
         }
     }
@@ -421,10 +454,14 @@ fn evaluate_range(range: &SemverRange, version: &Version, result: &mut Evaluatio
     result.affected |= in_interval;
 }
 
-pub(super) fn evaluate(affected: &Affected, version: &Version) -> Evaluation {
+pub(super) fn evaluate_for(
+    affected: &Affected,
+    version: &Version,
+    selected: Ecosystem,
+) -> Evaluation {
     let exact = affected
         .versions
-        .binary_search(&version.to_string())
+        .binary_search(&selected.version_key(version))
         .is_ok();
     let mut result = Evaluation {
         affected: exact,
@@ -437,6 +474,15 @@ pub(super) fn evaluate(affected: &Affected, version: &Version) -> Evaluation {
     result.fixed.sort_unstable();
     result.fixed.dedup();
     result
+}
+
+#[cfg(test)]
+fn parse(value: &Value) -> Result<Advisory, &'static str> {
+    parse_for(value, Ecosystem::Npm)
+}
+#[cfg(test)]
+fn evaluate(affected: &Affected, version: &Version) -> Evaluation {
+    evaluate_for(affected, version, Ecosystem::Npm)
 }
 
 #[cfg(test)]

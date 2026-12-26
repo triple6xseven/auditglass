@@ -189,3 +189,61 @@ initializer rule found zero matching reference cases. It is an incremental
 source-review usability improvement, not improved benchmark discrimination,
 general data-flow analysis, or evidence of exploitation. No Java files
 were executed and no network targets were probed.
+
+
+## 0.17 — Cargo lockfile advisory validation
+
+Independent standard-library evaluation of the official
+[OSV crates.io archive](https://google.github.io/osv.dev/data/)
+downloaded on 2026-12-26 (SHA-256
+`29c7227de3a137f46ff7c30c778e337ee50fa648abc3b7a6952ee7f1b9f7d831`,
+4,186,646 bytes compressed; 3,366 JSON records, 130 withdrawn) compared
+with the actual locked versions in AuditGlass 0.16.1 at `1af3563`.
+Both reference scripts are developer-only and reject other fixture hashes.
+No package install, request to a target, vulnerability exploitation or
+runtime behavior was evaluated.
+
+| Lockfile | Declared rows | Admitted pairs | Unknown | Independent match triples | AuditGlass |
+|---|---:|---:|---:|---:|---:|
+| Cargo.lock | 69 | 68 | 1 | 0 | 0 |
+| desktop/Cargo.lock | 479 | 477 | 2 | 4 | 4 |
+
+The sorted normalized package/version/advisory match tuple digest for
+desktop is
+`908bdbdfc999822e7a5c489eb836700bfc9903c244be4cf1800fff439cfb5b6e`
+in both analyses. Explicit version-list comparison by itself found zero
+matches; SemVer ranges accounted for all four. They are RustSec
+**informational unmaintained** entries, not confirmed vulnerabilities or
+exploits; no fixed endpoint was supplied. The AuditGlass parser excluded
+5 invalid records, retained 3,231 active unique selected-ecosystem
+advisories and reported 2 unsupported desktop checks. Zero results for
+the core does not establish safety. The updated 0.17.0 core lockfile
+(73 rows, 72 admitted pairs, 1 unknown) was also audited against the same
+archive: zero matches, with the same five invalid records. The desktop
+lock remained at 477 admitted pairs and four informational matches.
+
+Reproduce with the exact archived fixtures:
+```text
+python tasks/benchmark_cargo_reference.py OLD_CARGO_LOCK LOCAL_OSV_ZIP
+python tasks/benchmark_cargo_sca.py PATH_TO_AUDITGLASS_CLI OLD_CARGO_LOCK LOCAL_OSV_ZIP
+```
+The latter asserts the independently measured counts and match digest.
+
+A separate controlled synthetic test changed a registered package version
+from within a range to its fixed endpoint, under identical advisory input:
+3 match rows dropped to zero while unknown source rows and the unsupported
+check were preserved. Cross-ecosystem same-name records did not match;
+conflicting valid withdrawal/duplicate IDs were excluded. This is
+metadata remediation evidence, not proof of installed dependency remediation.
+
+### crAPI configuration review, no deployed service
+
+[OWASP crAPI](https://owasp.org/projects/crapi) is a realistic API/microservice
+training application; official source checkout
+`4f7d4cb8cb65c94a471f1c55af6a134a15e81564`. AuditGlass ran the offline
+Dockerfile analyzer on all seven actual service Dockerfiles. All parsed,
+133 inspected instructions, 6 unknown effective-control observations, 19
+total findings: 13 low-severity external base
+references lacking a recognized digest, 6 inherited USER controls unknown.
+No Docker daemon was available in the cloud. No services started, API
+requests, challenge completion or exploitation claimed.

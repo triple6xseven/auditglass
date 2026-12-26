@@ -1,19 +1,105 @@
-//! Offline npm dependency advisory matching using explicitly supplied OSV data.
+//! Offline npm and crates.io dependency advisory matching using supplied OSV data.
 //! Package/version and advisory IDs are local metadata, not exploitation,
 //! runtime reachability, installation, or a completeness/security verdict.
 use crate::{artifact, scope};
 use semver::Version;
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 
+mod cargo_inventory;
 mod database;
 mod inventory;
 mod osv;
 
 pub const MAX_LOCK_BYTES: usize = 16 * 1024 * 1024;
+// Pair count alone cannot bound work when each range has thousands of events.
+const MAX_EVALUATION_WORK: usize = 50_000_000;
+// Bound cloned result strings and structural overhead before allocating rows.
+const MAX_RESULT_BYTES: usize = 48 * 1024 * 1024;
+
+fn charge_bounded(
+    used: &mut usize,
+    amount: usize,
+    limit: usize,
+    error: &'static str,
+) -> Result<(), &'static str> {
+    let next = used
+        .checked_add(amount)
+        .filter(|n| *n <= limit)
+        .ok_or(error)?;
+    *used = next;
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Ecosystem {
+    #[default]
+    #[serde(rename = "npm")]
+    Npm,
+    #[serde(rename = "crates.io")]
+    Cargo,
+}
+
+impl Ecosystem {
+    pub fn from_cli(value: &str) -> Option<Self> {
+        match value {
+            "npm" => Some(Self::Npm),
+            "cargo" => Some(Self::Cargo),
+            _ => None,
+        }
+    }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Cargo => "crates.io",
+        }
+    }
+
+    pub fn is_npm(&self) -> bool {
+        *self == Self::Npm
+    }
+
+    pub(super) fn valid_name(self, name: &str) -> bool {
+        match self {
+            Self::Npm => valid_package(name),
+            Self::Cargo => {
+                (1..=64).contains(&name.len())
+                    && name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            }
+        }
+    }
+
+    // https://google.github.io/osv.dev/post-v1-query/
+    // crates.io name equivalence follows the public OSV registry convention;
+    // npm matching remains byte-for-byte unchanged.
+    pub(super) fn lookup_key(self, name: &str) -> Cow<'_, str> {
+        match self {
+            Self::Npm => Cow::Borrowed(name),
+            Self::Cargo => Cow::Owned(name.to_ascii_lowercase().replace('_', "-")),
+        }
+    }
+
+    // Cargo's public registry does not distinguish published versions by
+    // SemVer build metadata; npm exact enumerations retain build metadata.
+    pub(super) fn version_key(self, version: &Version) -> String {
+        match self {
+            Self::Npm => version.to_string(),
+            Self::Cargo => {
+                let mut normalized = version.clone();
+                normalized.build = semver::BuildMetadata::EMPTY;
+                normalized.to_string()
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Package {
@@ -43,6 +129,7 @@ pub(super) struct Affected {
     pub versions: Vec<String>,
     pub ranges: Vec<SemverRange>,
     pub unsupported: bool,
+    pub informational: Option<&'static str>,
 }
 #[derive(Clone, Debug)]
 pub(super) struct SemverRange {
@@ -74,10 +161,14 @@ pub struct Finding {
     pub package: String,
     pub version: String,
     pub occurrences: usize,
-    pub dev_only: bool,
+    pub dev_only: Option<bool>,
     pub advisory_id: String,
     pub aliases: Vec<String>,
     pub severity: Option<String>,
+    /// Explicit allowlisted RustSec affected-level informational category.
+    /// No classification is inferred if it is absent or conflicting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub informational: Option<&'static str>,
     /// Explicit OSV fixed endpoints of matching ranges; not a claim that a
     /// particular upgrade resolves every advisory or is compatible.
     pub fixed_in: Vec<String>,
@@ -85,6 +176,14 @@ pub struct Finding {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub schema: u32,
+    #[serde(skip_serializing_if = "Ecosystem::is_npm")]
+    pub ecosystem: Ecosystem,
+    /// Absent in legacy npm v1 output; Rust v2 reports selected ecosystem
+    /// active unique records separately from records relevant to this lock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_ecosystem_advisories: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub informational_match_rows: Option<usize>,
     pub case_id: String,
     pub lock_records: usize,
     pub unknown_lock_records: usize,
@@ -128,42 +227,67 @@ pub fn audit(
     lock_path: &Path,
     database_path: &Path,
 ) -> Result<Report, &'static str> {
+    audit_for(Ecosystem::Npm, case_id, lock_path, database_path)
+}
+
+/// Explicit ecosystem selection. Never infer identity from a file name or
+/// a package version; the selected lock format and OSV ecosystem must agree.
+pub fn audit_for(
+    ecosystem: Ecosystem,
+    case_id: &str,
+    lock_path: &Path,
+    database_path: &Path,
+) -> Result<Report, &'static str> {
     scope::validate_case_id(case_id)?;
     let lock = artifact::read_exact(lock_path, MAX_LOCK_BYTES)?;
-    let inventory = inventory::parse(&lock)?;
+    let inventory = match ecosystem {
+        Ecosystem::Npm => inventory::parse(&lock)?,
+        Ecosystem::Cargo => cargo_inventory::parse(&lock)?,
+    };
     drop(lock);
-    let mut index: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut index: BTreeMap<Cow<'_, str>, Vec<usize>> = BTreeMap::new();
     for (i, p) in inventory.packages.iter().enumerate() {
-        index.entry(&p.name).or_default().push(i);
+        index
+            .entry(ecosystem.lookup_key(&p.name))
+            .or_default()
+            .push(i);
     }
-    let mut seen = BTreeMap::<String, (bool, bool, usize)>::new();
+    let mut seen = BTreeMap::<String, (bool, bool, usize, bool)>::new();
     let mut duplicates = BTreeSet::new();
     let mut checks = 0usize;
+    let mut work = 0usize;
+    let mut result_bytes = 0usize;
+    let mut selected_advisories = 0usize;
     let (mut invalid, mut duplicate, mut withdrawn, mut relevant, mut unsupported) =
         (0, 0, 0, 0, 0);
     let mut findings = BTreeMap::<(String, String, String), Finding>::new();
     let stats = database::visit(database_path, |v| {
-        let advisory = match osv::parse(v) {
+        let advisory = match osv::parse_for(v, ecosystem) {
             Ok(a) => a,
             Err(_) => {
                 invalid += 1;
                 return Ok(());
             }
         };
-        if let Some(&(was_withdrawn, was_relevant, was_unsupported)) = seen.get(&advisory.id) {
+        if let Some(&(was_withdrawn, was_relevant, was_unsupported, was_selected)) =
+            seen.get(&advisory.id)
+        {
             duplicate += 1;
             if duplicates.insert(advisory.id.clone()) {
                 withdrawn -= usize::from(was_withdrawn);
                 relevant -= usize::from(was_relevant);
                 unsupported -= was_unsupported;
+                selected_advisories -= usize::from(was_selected);
             }
             return Ok(());
         }
         if advisory.withdrawn {
             withdrawn += 1;
-            seen.insert(advisory.id, (true, false, 0));
+            seen.insert(advisory.id, (true, false, 0, false));
             return Ok(());
         }
+        let selected = !advisory.affected.is_empty();
+        selected_advisories += usize::from(selected);
         let mut is_relevant = false;
         let mut advisory_unsupported = 0usize;
         for affected in &advisory.affected {
@@ -177,20 +301,51 @@ pub fn audit(
                 if checks > 5_000_000 {
                     return Err("advisory comparison work limit exceeded");
                 }
-                let eval = osv::evaluate(affected, &p.version);
+                let event_work = affected
+                    .ranges
+                    .iter()
+                    .map(|range| range.events.len() * 2)
+                    .sum::<usize>();
+                let lookup_work = (usize::BITS - affected.versions.len().leading_zeros()) as usize;
+                charge_bounded(
+                    &mut work,
+                    1 + event_work + lookup_work,
+                    MAX_EVALUATION_WORK,
+                    "advisory comparison event work limit exceeded",
+                )?;
+                let eval = osv::evaluate_for(affected, &p.version, ecosystem);
                 advisory_unsupported += usize::from(eval.unknown);
                 if eval.affected {
                     let key = (p.name.clone(), p.version.to_string(), advisory.id.clone());
+                    let fixed_bytes = eval.fixed.iter().map(|s| s.len() + 40).sum::<usize>();
+                    let new_row_bytes = if findings.contains_key(&key) {
+                        0
+                    } else {
+                        // Include conservative string/vector/JSON overhead and
+                        // duplicate key storage before cloning the data.
+                        512 + 2 * (p.name.len() + p.version.to_string().len() + advisory.id.len())
+                            + advisory.aliases.iter().map(|s| s.len() + 40).sum::<usize>()
+                    };
+                    charge_bounded(
+                        &mut result_bytes,
+                        new_row_bytes + fixed_bytes,
+                        MAX_RESULT_BYTES,
+                        "advisory match result byte limit exceeded",
+                    )?;
                     let result = findings.entry(key).or_insert_with(|| Finding {
                         package: p.name.clone(),
                         version: p.version.to_string(),
                         occurrences: p.occurrences,
-                        dev_only: p.dev_only,
+                        dev_only: ecosystem.is_npm().then_some(p.dev_only),
                         advisory_id: advisory.id.clone(),
                         aliases: advisory.aliases.clone(),
                         severity: advisory.severity.clone(),
+                        informational: affected.informational,
                         fixed_in: vec![],
                     });
+                    if result.informational != affected.informational {
+                        result.informational = None;
+                    }
                     result.fixed_in.extend(eval.fixed);
                     result.fixed_in.sort_unstable();
                     result.fixed_in.dedup();
@@ -202,7 +357,10 @@ pub fn audit(
         }
         relevant += usize::from(is_relevant);
         unsupported += advisory_unsupported;
-        seen.insert(advisory.id, (false, is_relevant, advisory_unsupported));
+        seen.insert(
+            advisory.id,
+            (false, is_relevant, advisory_unsupported, selected),
+        );
         Ok(())
     })?;
     // A duplicated advisory identity is ambiguous, not an authoritative
@@ -213,8 +371,15 @@ pub fn audit(
         .map(|f| (&f.package, &f.version))
         .collect::<BTreeSet<_>>()
         .len();
+    let informational = findings
+        .values()
+        .filter(|row| row.informational.is_some())
+        .count();
     Ok(Report {
-        schema: 1,
+        schema: if ecosystem.is_npm() { 1 } else { 2 },
+        ecosystem,
+        selected_ecosystem_advisories: (!ecosystem.is_npm()).then_some(selected_advisories),
+        informational_match_rows: (!ecosystem.is_npm()).then_some(informational),
         case_id: case_id.into(),
         lock_records: inventory.records,
         unknown_lock_records: inventory.unknown,
@@ -227,6 +392,30 @@ pub fn audit(
         unsupported_checks: unsupported,
         matched_packages: matched,
         findings: findings.into_values().collect(),
-        coverage_note: "Matches use supplied advisory metadata and locked npm versions only. Registry identity, actual installation, runtime reachability and database freshness are not verified; duplicate advisory IDs are excluded; no matches do not establish safety.",
+        coverage_note: match ecosystem {
+            Ecosystem::Npm => {
+                "Matches use supplied advisory metadata and locked npm versions only. Registry identity, actual installation, runtime reachability and database freshness are not verified; duplicate advisory IDs are excluded; no matches do not establish safety."
+            }
+            Ecosystem::Cargo => {
+                "Matches use supplied crates.io advisory metadata and explicitly declared Cargo.lock registry versions. Public crate names follow OSV case and dash/underscore equivalence; build metadata does not distinguish registry versions. Source replacement, checksum contents, actual installation, features, dependency kind, runtime reachability and database freshness are not verified. Local, Git, other registry and ambiguous identities remain unknown; duplicate advisory IDs are excluded. Explicit informational RustSec categories are reported separately; absent/conflicting categories are unclassified, not confirmed vulnerabilities. Zero selected-ecosystem records means missing coverage; no matches do not establish safety."
+            }
+        },
     })
+}
+
+#[cfg(test)]
+mod resource_budget_tests {
+    use super::*;
+    #[test]
+    fn event_work_and_projected_results_fail_closed_before_allocation() {
+        let mut work = MAX_EVALUATION_WORK - 1;
+        assert!(charge_bounded(&mut work, 1, MAX_EVALUATION_WORK, "limit").is_ok());
+        assert_eq!(work, MAX_EVALUATION_WORK);
+        assert!(charge_bounded(&mut work, 2, MAX_EVALUATION_WORK, "limit").is_err());
+        assert_eq!(work, MAX_EVALUATION_WORK);
+        let mut bytes = MAX_RESULT_BYTES - 64;
+        assert!(charge_bounded(&mut bytes, 65, MAX_RESULT_BYTES, "limit").is_err());
+        assert_eq!(bytes, MAX_RESULT_BYTES - 64);
+        assert!(charge_bounded(&mut bytes, usize::MAX, MAX_RESULT_BYTES, "limit").is_err());
+    }
 }

@@ -75,7 +75,7 @@ impl Screen {
             Self::Guide => {
                 "Choose the material you have. No Python scripts are needed to run AuditGlass."
             }
-            Self::Sca => "Match exact locked npm package versions against supplied OSV advisories.",
+            Self::Sca => "Match locked npm or Cargo package versions against local OSV advisories.",
             Self::Core(page) => page.description(),
             Self::Lab => {
                 "Edit and compare local HTTP text. No request is sent from this workspace."
@@ -418,7 +418,7 @@ impl Workbench {
                                         ui.label(RichText::new("WHAT DO YOU HAVE?").strong().color(p.accent2));
                                         ui.add_space(8.);
                                         for (screen,title,detail) in [
-                                            (Screen::Sca,"I have a JavaScript / Node project","Choose its package-lock.json and the public OSV npm advisory ZIP; see matching dependency versions and published fix endpoints."),
+                                            (Screen::Sca,"I have a JavaScript / Node or Rust / Cargo project","Choose package-lock.json or Cargo.lock with its matching OSV advisory dataset; see locked dependency versions and published fix endpoints."),
                                             (Screen::Crawl,"I have a local development website","Enter its local port and path; map navigation and response coverage."),
                                             (Screen::Live,"I have one authorized HTTPS endpoint","Inspect response security headers without downloading a page."),
                                             (Screen::Map,"I have exported private HTML pages","Pair files with route labels to see the navigation graph offline."),
