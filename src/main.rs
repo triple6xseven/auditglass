@@ -6,7 +6,7 @@ use auditglass::{
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
-    receipt, report, review_run, scope, snapshot, source_review, sql_review,
+    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.15 — local defensive web evidence analysis\n",
+    "AuditGlass 0.16 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -33,9 +33,11 @@ const HELP: &str = concat!(
     "  auditglass bundle-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass review-run --case CASE [--map FILE] [--reuse RUN] --input ID source|config FORMAT ROUTE|- FILE ... [--output FILE]\n",
     "  auditglass review-bundle --run FILE [--output FILE]\n",
+    "  auditglass sca --case CASE --lock FILE --osv FILE_OR_DIRECTORY [--output FILE]\n",
     "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
+    "SCA matches locked npm dependencies against supplied local OSV metadata only; it performs no registry queries, installation or runtime assessment.\n",
 );
 
 type Opts = BTreeMap<String, OsString>;
@@ -260,6 +262,18 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("sca") => {
+            let mut opts = options(args, &["--case", "--lock", "--osv", "--output"])?;
+            let case = evidence_id(opts.remove("--case"))?;
+            let lock = evidence_file(opts.remove("--lock"))?;
+            let database = evidence_file(opts.remove("--osv"))?;
+            let output = opts
+                .remove("--output")
+                .map(|value| evidence_file(Some(value)))
+                .transpose()?;
+            let result = sca::audit(&case, &lock, &database)?;
+            (json(&result)?, output, 0)
+        }
         Some("review-run") => {
             let args = review_run_args(args)?;
             let result = review_run::run(&args.case_id, &args.paths)?;

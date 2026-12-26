@@ -14,6 +14,7 @@ use crate::{
     plan_view::{self, PlanState},
     review_run_view::{self, ReviewRunState},
     review_view::{self, ReviewState},
+    sca_view::{self, ScaState},
     site_map_view::{self, MapState},
     source_view::{self, SourceState},
     theme::{self, Theme},
@@ -25,6 +26,8 @@ use std::sync::{Arc, mpsc};
 type Pending = mpsc::Receiver<Result<ResultData, &'static str>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
+    Guide,
+    Sca,
     Core(Page),
     Lab,
     Assets,
@@ -46,6 +49,8 @@ enum Screen {
 impl Screen {
     fn title(self) -> &'static str {
         match self {
+            Self::Guide => "Start Here",
+            Self::Sca => "Dependency Audit",
             Self::Core(page) => page.name(),
             Self::Lab => "HTTP Workbench",
             Self::Assets => "Asset Intelligence",
@@ -67,6 +72,10 @@ impl Screen {
     }
     fn description(self) -> &'static str {
         match self {
+            Self::Guide => {
+                "Choose the material you have. No Python scripts are needed to run AuditGlass."
+            }
+            Self::Sca => "Match exact locked npm package versions against supplied OSV advisories.",
             Self::Core(page) => page.description(),
             Self::Lab => {
                 "Edit and compare local HTTP text. No request is sent from this workspace."
@@ -117,6 +126,7 @@ pub struct Workbench {
     site_map: MapState,
     bundle: BundleState,
     review_run: ReviewRunState,
+    sca: ScaState,
     forms: Forms,
     result: Option<Arc<ResultData>>,
     pending: Option<Pending>,
@@ -131,7 +141,11 @@ impl Workbench {
         theme.apply(ctx);
         let mut app = Self {
             theme,
-            screen: Screen::Core(Page::Audit),
+            screen: if demo || smoke {
+                Screen::Core(Page::Audit)
+            } else {
+                Screen::Guide
+            },
             lab: LabState::default(),
             assets: AssetsState::default(),
             live: LiveState::default(),
@@ -148,6 +162,7 @@ impl Workbench {
             site_map: MapState::default(),
             bundle: BundleState::default(),
             review_run: ReviewRunState::default(),
+            sca: ScaState::default(),
             forms: Forms::default(),
             result: None,
             pending: None,
@@ -311,7 +326,7 @@ impl Workbench {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new("0.15.0  /  RUST NATIVE").monospace().small().color(p.accent2));
+                    ui.label(RichText::new("0.16.0  /  RUST NATIVE").monospace().small().color(p.accent2));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
@@ -327,7 +342,7 @@ impl Workbench {
                     egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
                     ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
                     ui.add_space(8.0);
-                    for screen in [Screen::Plan,Screen::Verification,Screen::Crawl,Screen::Map,Screen::Bundle,Screen::ReviewRun,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
+                    for screen in [Screen::Guide,Screen::Sca,Screen::Plan,Screen::Verification,Screen::Crawl,Screen::Map,Screen::Bundle,Screen::ReviewRun,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
                         ui.add_space(1.0);
                         if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
                             if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
@@ -399,6 +414,31 @@ impl Workbench {
                         theme::card(p).show(ui,|ui| {
                             egui::ScrollArea::vertical().id_salt("ag-specialized").max_height(height).show(ui,|ui| {
                                 match self.screen {
+                                    Screen::Guide=>{
+                                        ui.label(RichText::new("WHAT DO YOU HAVE?").strong().color(p.accent2));
+                                        ui.add_space(8.);
+                                        for (screen,title,detail) in [
+                                            (Screen::Sca,"I have a JavaScript / Node project","Choose its package-lock.json and the public OSV npm advisory ZIP; see matching dependency versions and published fix endpoints."),
+                                            (Screen::Crawl,"I have a local development website","Enter its local port and path; map navigation and response coverage."),
+                                            (Screen::Live,"I have one authorized HTTPS endpoint","Inspect response security headers without downloading a page."),
+                                            (Screen::Map,"I have exported private HTML pages","Pair files with route labels to see the navigation graph offline."),
+                                            (Screen::Source,"I have application source code","Choose Python, JavaScript, TypeScript, TSX, Java or PHP. Files are inspected, not run."),
+                                            (Screen::ReviewRun,"I am repeating a project review","Select the local source/configuration files and previous run to reuse unchanged results."),
+                                            (Screen::Bundle,"I have completed review reports","Combine normalized results and compare versions by component."),
+                                        ] {
+                                            ui.group(|ui|{
+                                                ui.label(RichText::new(title).strong());
+                                                ui.label(detail);
+                                                if ui.button(screen.title()).clicked(){ self.screen=screen; }
+                                            });
+                                            ui.add_space(4.);
+                                        }
+                                        ui.separator();
+                                        ui.label("On Windows, start auditglass-desktop.exe. The other executables are CLI tools; tasks/*.py are development tests, not required. The SQL / CVE Review Python chooser is only for inspecting Python source you already own.");
+                                        ui.hyperlink_to("Public OSV npm advisory database (ZIP)", "https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip");
+                                        ui.hyperlink_to("Project guide", "https://github.com/triple6xseven/auditglass#readme");
+                                    },
+                                    Screen::Sca=>sca_view::show(ui,&mut self.sca,p),
                                     Screen::Lab=>lab_view::show(ui,&mut self.lab,p),
                                     Screen::Assets=>assets_view::show(ui,&mut self.assets,p),
                                     Screen::Live=>live_view::show(ui,&mut self.live,p),
@@ -449,6 +489,7 @@ impl eframe::App for Workbench {
         self.site_map.poll();
         self.bundle.poll();
         self.review_run.poll();
+        self.sca.poll();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -463,5 +504,22 @@ impl eframe::App for Workbench {
                 ui.ctx().request_repaint();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+    #[test]
+    fn normal_start_has_guide_and_demo_stays_compatible() {
+        let ctx = egui::Context::default();
+        let normal = Workbench::new(&ctx, false, false);
+        assert!(normal.screen == Screen::Guide);
+        assert_eq!(normal.screen.title(), "Start Here");
+        assert!(normal.screen.description().contains("No Python scripts"));
+        assert_eq!(Screen::Sca.title(), "Dependency Audit");
+        let demo = Workbench::new(&ctx, true, false);
+        assert!(demo.screen == Screen::Core(Page::Audit));
+        assert!(demo.smoke_ready());
     }
 }

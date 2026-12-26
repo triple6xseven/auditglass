@@ -100,3 +100,26 @@ neutral 2 MiB file still parsed fully: three-run median 48.1 to 53.8 ms,
 peak RSS unchanged at 11,392 KiB; normalized output byte-identical.
 This is a deliberate resource-versus-coverage tradeoff: dense input
 must be split into smaller source units, not interpreted as clean.
+
+## 0.16 — offline npm advisory matching (2026-12-26)
+
+- Public OSV npm archive from <https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip>:
+  SHA-256 `47228f48c8c0fa206f8486872e16126012d335fc7bb4069a3f2b1a79c95c9df9`,
+  225,883,969 compressed bytes, 234,865 JSON members, 402,221,708 decoded bytes.
+  Database is an ephemeral public snapshot, not shipped in the source tree.
+- Actual previously downloaded Juice Shop server npm lockfile, 1,276 dependency
+  records, 1,104 distinct package/version pairs; no unsupported inventory rows.
+  Optimized Linux CLI processed all 234,865 records directly from ZIP in 3.21 s,
+  peak RSS 45,248 KiB (one local run). 175 advisory-version matches across
+  51 exact pairs; supplied severity: 7 low, 67 medium, 90 high, 11 critical;
+  116 invalid advisory records and 779 withdrawn records reported separately.
+  Matches are version metadata, not exploitation, actual install verification
+  or a count of independent application vulnerabilities.
+- A separate official OSV advisory fetched from
+  <https://api.osv.dev/v1/vulns/GHSA-35jh-r3h4-6jhm> matched an older locked
+  dependency present in this real lab. In a separate synthetic one-package
+  lock metadata control the explicitly listed fixed version no longer matched
+  that advisory. No packages installed, application mutated or exploit run.
+- Packaged acceptance verifies exact boundary controls, nested and scoped
+  package duplicate handling, unsupported coverage and equivalent JSON,
+  directory and compressed ZIP inputs.

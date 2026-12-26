@@ -286,7 +286,7 @@ fn feedback_label(ui: &mut Ui, p: Palette, feedback: Option<(&'static str, bool)
 
 fn choose_file(ui: &mut Ui, path: &mut String, kind: ReviewKind) -> Result<bool, &'static str> {
     let hint = match kind {
-        ReviewKind::Sql => "Local Python source (.py)",
+        ReviewKind::Sql => "Optional Python source to inspect (.py)",
         ReviewKind::References => "Local CVE metadata (.csv)",
         ReviewKind::Probe => return Err("Loopback check does not use a file picker."),
     };
@@ -341,7 +341,7 @@ fn choose_file(ui: &mut Ui, path: &mut String, kind: ReviewKind) -> Result<bool,
 fn sql_panel(ui: &mut Ui, state: &mut ReviewState, p: Palette) {
     theme::card(p).show(ui, |ui| {
         ui.heading("SQL source review");
-        caption(ui, p, "LOCAL PYTHON  /  HEURISTIC", "Review parameter handling in an explicitly selected source file. Python and SQL are never executed.");
+        caption(ui, p, "LOCAL PYTHON  /  HEURISTIC", "Choose an existing Python source file from your project only if applicable. This checks source syntax; neither Python nor SQL is executed. For JavaScript or other languages, use Source Review.");
         ui.add_space(10.0);
         let busy = state.pending.is_some();
         let mut launch = false;

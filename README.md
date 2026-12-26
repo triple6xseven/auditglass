@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.15.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.16.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -454,3 +454,38 @@ Unreadable or rejected files are reported without stale success. A partial
 run cannot silently export a successful-looking bundle. On CLI, a run with
 failed slots still emits its report and exits nonzero. The application bundle
 continues to contain only normalized results, without raw input fingerprints.
+
+## Dependency Audit (v0.16)
+
+**Windows:** download the `auditglass-desktop-windows-x64` artifact from
+the latest successful [GitHub Actions run](https://github.com/triple6xseven/auditglass/actions),
+extract it and launch `auditglass-desktop.exe`. The app opens the Start Here
+guide. The Python scripts in `tasks/` are developer acceptance tests, not
+required for use. A Python source picker is only for reviewing an existing
+Python project file; it never runs the file.
+
+For npm projects:
+
+1. Locate your app's existing `package-lock.json` (lockfile v2 or v3).
+2. Download the public [OSV npm advisory database ZIP](https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip).
+3. Open **Dependency Audit**, select the lockfile and database ZIP (or a local
+   OSV JSON file / extracted advisory directory), then run the audit.
+4. Review package/version matches and advisory IDs; use the published fix
+   endpoints as remediation leads, validate updates in your own project, and
+   rerun the same audit. Save JSON if needed.
+
+Core CLI:
+```sh
+auditglass sca --case APP --lock package-lock.json --osv all.zip --output dependency-audit.json
+```
+
+The [OSV format specification](https://ossf.github.io/osv-schema/) defines
+introduced, fixed, last-affected and limit events. Exact versions and supported
+SEMVER events are matched against locked versions according to precedence.
+Unsupported metadata, invalid records, duplicate advisory IDs and unrecognized
+lock entries are explicitly counted. Duplicate identical package versions are
+grouped by occurrence. Withdrawn records are skipped. A known advisory match
+is a dependency remediation lead, not proof of installation, exploitability,
+runtime reachability or complete coverage. Fix endpoints do not assure that
+an upgrade resolves every advisory. No source code or package execution,
+network requests, or automatic modifications occur during the audit.
