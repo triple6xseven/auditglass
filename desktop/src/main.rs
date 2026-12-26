@@ -1,12 +1,26 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use auditglass_desktop::{app::Workbench, egui};
+#[cfg(windows)]
+fn windows_wgpu() -> eframe::WgpuConfiguration {
+    let mut config = eframe::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    }
+    config
+}
+
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let smoke = args.len() == 1 && args[0] == "--smoke";
     let demo = args.len() == 1 && args[0] == "--demo";
     let options = eframe::NativeOptions {
+        #[cfg(not(windows))]
         renderer: eframe::Renderer::Glow,
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(windows)]
+        wgpu_options: windows_wgpu(),
         viewport: egui::ViewportBuilder::default()
             .with_title("AuditGlass — local evidence workbench")
             .with_inner_size([1220.0, 800.0])

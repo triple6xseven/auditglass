@@ -217,3 +217,12 @@ digital signature or attestation, and reopening it cannot reverify original
 evidence that is no longer included. A missing result or changed profile
 cannot imply that a finding was fixed. No source scanning or external network
 requests are performed by the case tools.
+
+### Windows renderer compatibility (desktop 0.7.1)
+
+The default Windows build uses egui's WGPU renderer with the native
+Direct3D 12 backend rather than requiring an OpenGL 2.0+ driver. This
+addresses the observed Windows CI failure on the earlier Glow-only
+build. A compatible Direct3D 12 adapter is required (hardware or available
+software adapter). Linux retains the existing Glow renderer. The CLI
+and evidence engine remain 0.7.0 and are unchanged by this desktop-only fix.
