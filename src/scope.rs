@@ -23,16 +23,27 @@ pub fn validate_case_id(id: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Admit up to `max_bytes` inclusive and return a borrowed, byte-exact UTF-8
-/// view. Empty input is valid text; the relevant importer validates its shape.
-/// Errors are static to avoid leaking evidence into a diagnostic or report.
-pub fn validate_artifact(input: &[u8], max_bytes: usize) -> Result<&str, &'static str> {
+// Keep the size and NUL checks identical for borrowed text and raw bytes.
+pub(crate) fn validate_text_bytes(input: &[u8], max_bytes: usize) -> Result<(), &'static str> {
     if input.len() > max_bytes {
         return Err("artifact exceeds the byte limit");
     }
     if input.contains(&0) {
         return Err("artifact contains a NUL byte");
     }
+    Ok(())
+}
+
+/// Admit text whose UTF-8 validity is already guaranteed by its Rust type.
+pub fn validate_text(input: &str, max_bytes: usize) -> Result<(), &'static str> {
+    validate_text_bytes(input.as_bytes(), max_bytes)
+}
+
+/// Admit up to `max_bytes` inclusive and return a borrowed, byte-exact UTF-8
+/// view. Empty input is valid text; the relevant importer validates its shape.
+/// Errors are static to avoid leaking evidence into a diagnostic or report.
+pub fn validate_artifact(input: &[u8], max_bytes: usize) -> Result<&str, &'static str> {
+    validate_text_bytes(input, max_bytes)?;
     std::str::from_utf8(input).map_err(|_| "artifact is not UTF-8 text")
 }
 
@@ -92,6 +103,18 @@ mod tests {
         ] {
             let error = validate_artifact(bad, MAX_ARTIFACT_BYTES).unwrap_err();
             assert!(!error.contains("private"));
+        }
+    }
+
+    #[test]
+    fn typed_text_admission_matches_byte_admission() {
+        for input in ["", "ascii", "é漢🙂", "\u{feff}line\r\n", "a\0b"] {
+            for max_bytes in 0..=input.len() + 1 {
+                assert_eq!(
+                    validate_text(input, max_bytes),
+                    validate_artifact(input.as_bytes(), max_bytes).map(|_| ())
+                );
+            }
         }
     }
 

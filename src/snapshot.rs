@@ -144,7 +144,7 @@ fn canonical_indicator(indicator: &str) -> bool {
 /// overhead of bounded 2 MiB source inputs; arrays and fields are also bounded.
 /// Input and parser diagnostics are never embedded in an error message.
 pub fn parse(input: &str) -> Result<Snapshot, &'static str> {
-    scope::validate_artifact(input.as_bytes(), MAX_REPORT_BYTES)?;
+    scope::validate_text(input, MAX_REPORT_BYTES)?;
     let Object(raw): Object<RawReport> =
         serde_json::from_str(input).map_err(|_| "invalid or oversized AuditGlass JSON report")?;
     if raw.schema != 1 {

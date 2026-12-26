@@ -339,7 +339,7 @@ fn inspect_call(
 /// or traversal/observation limit discards the entire partial result so it
 /// cannot be mistaken for a clean review.
 pub fn review(source: &str) -> Result<SqlReview, &'static str> {
-    crate::scope::validate_artifact(source.as_bytes(), MAX_SOURCE_BYTES)?;
+    crate::scope::validate_text(source, MAX_SOURCE_BYTES)?;
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_python::LANGUAGE.into())

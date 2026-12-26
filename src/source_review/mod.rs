@@ -111,7 +111,7 @@ fn admit_density(source: &[u8]) -> Result<(), &'static str> {
 }
 
 pub fn review(language: Language, source: &str) -> Result<SourceReview, &'static str> {
-    crate::scope::validate_artifact(source.as_bytes(), MAX_SOURCE_BYTES)?;
+    crate::scope::validate_text(source, MAX_SOURCE_BYTES)?;
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     if source.starts_with('\u{feff}') {
         return Err("multiple leading UTF-8 BOMs");

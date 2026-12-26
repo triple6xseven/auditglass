@@ -171,7 +171,7 @@ fn service_key(row: &AssetRecord) -> (&str, u16, &str) {
 /// time reject the entire inventory, including conflicting historical rows.
 /// Newer timestamps replace older ones independently of input order.
 pub fn parse(input: &str) -> Result<AssetInventory, &'static str> {
-    crate::scope::validate_artifact(input.as_bytes(), MAX_INVENTORY_BYTES)?;
+    crate::scope::validate_text(input, MAX_INVENTORY_BYTES)?;
     let Object(raw): Object<RawInventory> =
         serde_json::from_str(input).map_err(|_| "invalid or oversized asset inventory")?;
     if raw.schema != 1 {

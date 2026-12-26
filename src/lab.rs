@@ -26,7 +26,7 @@ pub struct LabReport {
 }
 
 fn validate_text(input: &str) -> Result<(), &'static str> {
-    scope::validate_artifact(input.as_bytes(), MAX_LAB_BYTES)?;
+    scope::validate_text(input, MAX_LAB_BYTES)?;
     if input.split_inclusive('\n').take(MAX_LAB_LINES + 1).count() > MAX_LAB_LINES {
         return Err("lab text exceeds the line limit");
     }

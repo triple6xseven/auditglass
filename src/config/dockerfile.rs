@@ -535,7 +535,7 @@ fn standard_frontend(value: &str) -> bool {
 }
 
 pub fn parse(input: &str) -> Result<Scan, &'static str> {
-    crate::scope::validate_artifact(input.as_bytes(), MAX_CONFIG_BYTES)?;
+    crate::scope::validate_text(input, MAX_CONFIG_BYTES)?;
     if input
         .bytes()
         .any(|b| b.is_ascii_control() && !matches!(b, b'\r' | b'\n' | b'\t'))

@@ -138,7 +138,7 @@ fn rules(value: &Value) -> Result<Vec<String>, &'static str> {
 }
 
 pub fn parse_manifest(input: &str) -> Result<LabManifest, &'static str> {
-    crate::scope::validate_artifact(input.as_bytes(), MAX_MANIFEST_BYTES)?;
+    crate::scope::validate_text(input, MAX_MANIFEST_BYTES)?;
     // strict_value handles one leading UTF-8 BOM, JSON duplicate keys and
     // trailing content. Explicitly reject a second BOM before parsing.
     if input

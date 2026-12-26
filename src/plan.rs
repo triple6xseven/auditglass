@@ -251,7 +251,7 @@ impl Skill {
         } else {
             scope::MAX_ARTIFACT_BYTES
         };
-        if scope::validate_artifact(input.as_bytes(), max_bytes).is_err() {
+        if scope::validate_text(input, max_bytes).is_err() {
             return self.empty(StepStatus::Failed, self.invalid_detail());
         }
 

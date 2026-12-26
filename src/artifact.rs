@@ -82,8 +82,8 @@ pub fn read_exact(path: &Path, max_bytes: usize) -> Result<String, &'static str>
         .read_to_end(&mut bytes)
         .map_err(|_| "cannot read local artifact")?;
 
-    scope::validate_artifact(&bytes, max_bytes)?;
-    String::from_utf8(bytes).map_err(|_| "invalid UTF-8 artifact")
+    scope::validate_text_bytes(&bytes, max_bytes)?;
+    String::from_utf8(bytes).map_err(|_| "artifact is not UTF-8 text")
 }
 
 /// Read a textual artifact and strip exactly one leading UTF-8 BOM.

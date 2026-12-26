@@ -89,20 +89,20 @@ pub fn analyze_with_advisories(
     }
     let mut findings = Vec::new();
     if let Some(h) = inputs.headers {
-        scope::validate_artifact(h.as_bytes(), scope::MAX_ARTIFACT_BYTES)?;
+        scope::validate_text(h, scope::MAX_ARTIFACT_BYTES)?;
         findings.extend(headers::analyze(h)?);
     }
     if let Some(b) = inputs.browser {
-        scope::validate_artifact(b.as_bytes(), scope::MAX_ARTIFACT_BYTES)?;
+        scope::validate_text(b, scope::MAX_ARTIFACT_BYTES)?;
         findings.extend(browser::analyze(b)?);
     }
     if let Some(a) = advisory_input {
-        scope::validate_artifact(a.as_bytes(), scope::MAX_ARTIFACT_BYTES)?;
+        scope::validate_text(a, scope::MAX_ARTIFACT_BYTES)?;
         findings.extend(advisory::analyze(a)?);
     }
     let indicators = match inputs.indicators {
         Some(i) => {
-            scope::validate_artifact(i.as_bytes(), scope::MAX_ARTIFACT_BYTES)?;
+            scope::validate_text(i, scope::MAX_ARTIFACT_BYTES)?;
             intel::normalize(i)
         }
         None => Vec::new(),

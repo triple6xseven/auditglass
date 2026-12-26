@@ -175,7 +175,7 @@ impl Tool {
     fn invoke(self, text: Option<&str>) -> Result<Value, &'static str> {
         if let Some(input) = self.input() {
             let text = text.ok_or("missing evidence text")?;
-            crate::scope::validate_artifact(text.as_bytes(), input.bytes)?;
+            crate::scope::validate_text(text, input.bytes)?;
         }
         let text = text.unwrap_or_default();
         match self {
