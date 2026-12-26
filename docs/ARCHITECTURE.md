@@ -286,3 +286,24 @@ adjacency list and breadth-first reachability from the selected entry, retaining
 unknown/unavailable exports separately from observed links. The graph does not
 infer runtime routes or authenticate to a website. Case-local coverage can
 later correlate with separately imported source observations without recrawling.
+
+## ADR — Application Evidence bundle (v0.14)
+
+The portable core adds a distinct versioned bundle to combine already
+normalized source, configuration and offline map reports without reanalysis.
+Each artifact is explicitly associated with one case-local slot identifier;
+multiple reports of the same format remain separate. The optional site map
+is validated against the original graph invariants at admission and retained
+as route/coverage summaries and a digest. A route assignment is an operator
+annotation only, not runtime causality. Same-case before/after comparison
+distinguishes removed, added, changed, unchanged and non-comparable slots.
+No combined vulnerability count or attack verdict is derived. The prior
+Case Evidence format and the offline/network split remain unchanged.
+
+Result digests are computed by streaming compact key-ordered parsed JSON
+directly into SHA-256. Original file whitespace is not the digest identity;
+array order, locations and display text can affect it even though those are
+not retained in the summary. A summary-only bundle cannot recompute or
+authenticate the original result digest without its input. In the source
+summary, unknown is the subset of unresolved-query candidates, not a count
+of unexamined runtime calls. It does not imply full coverage when zero.

@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.13.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.14.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -404,3 +404,27 @@ exports and partial link extraction are separate states. Output order is stable
 regardless of input order. The CLI writes JSON to stdout; the GUI has explicit
 JSON export. No new dependency or network capability is added to the offline
 graph.
+
+## Application Evidence bundle (v0.14)
+
+Combine explicitly selected normalized source-review, configuration-review and
+offline site-map JSON reports into a case without rerunning the underlying
+analyzers. The native **Application Evidence** workspace and core CLI accept
+multiple components of the same format as distinct stable slots.
+
+```sh
+auditglass bundle-build --case APP --map map.json \
+  --slot backend source '/app#/settings' source.json \
+  --slot server-config config - docker.json \
+  --slot frontend-config config - npm.json --output before.json
+auditglass bundle-compare --before before.json --after after.json
+```
+
+A route association is operator-supplied; use `-` for application-wide evidence.
+The bundle retains normalized counts, coverage and SHA-256 digests of canonical
+result JSON, not source text, configuration values or selected local file
+paths. Same-case comparison is by stable slot ID, kind, format and route.
+Removed slots and changed formats/associations are not remediation evidence.
+A digest binds normalized result bytes only, not input identity, authenticity,
+actual runtime data flow or exploitability. Older Case Evidence v1 archives
+keep their existing schema.

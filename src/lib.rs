@@ -5,6 +5,7 @@ pub mod advisory;
 pub mod artifact;
 pub mod assets;
 pub mod browser;
+pub mod bundle;
 pub mod cases;
 pub mod catalog;
 pub mod compare;

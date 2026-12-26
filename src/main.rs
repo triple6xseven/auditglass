@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 use auditglass::{
     Inputs, analyze_with_advisories, artifact, assets,
+    bundle::{self, BundlePaths, Kind, SlotInput},
     cases::{self, CasePaths},
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
@@ -13,7 +14,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.13 — local defensive web evidence analysis\n",
+    "AuditGlass 0.14 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -28,6 +29,8 @@ const HELP: &str = concat!(
     "  auditglass import --format cyclonedx|trivy|sarif|zap --report FILE [--output FILE]\n",
     "  auditglass case-build --case CASE [--plan FILE] [--cyclonedx FILE] [--trivy FILE] [--sarif FILE] [--zap FILE] [--output FILE]\n",
     "  auditglass case-compare --before FILE --after FILE [--output FILE]\n",
+    "  auditglass bundle-build --case CASE [--map FILE] [--slot ID source|config ROUTE|- FILE]... [--output FILE]\n",
+    "  auditglass bundle-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
@@ -64,6 +67,115 @@ fn required_file(options: &mut Opts, key: &str) -> Result<PathBuf, &'static str>
     take_path(options, key).ok_or("missing required file option")
 }
 
+// Slot options have four values and can repeat, unlike the singleton options
+// accepted by the rest of the CLI. Keep path arguments in their OS-native
+// representation, distinguish a missing value from another option, and
+// validate the entire argument list before reading any selected artifact.
+fn bundle_file(value: Option<OsString>) -> Result<PathBuf, &'static str> {
+    let value = value.ok_or("missing bundle file argument")?;
+    if value.is_empty() || value.as_encoded_bytes().starts_with(b"-") {
+        return Err("invalid bundle file argument");
+    }
+    Ok(PathBuf::from(value))
+}
+
+fn bundle_text(value: Option<OsString>) -> Result<String, &'static str> {
+    let value = value.ok_or("missing bundle text argument")?;
+    value
+        .into_string()
+        .map_err(|_| "invalid bundle text argument")
+}
+
+struct BuildBundleArgs {
+    case_id: String,
+    paths: BundlePaths,
+    output: Option<PathBuf>,
+}
+
+fn bundle_build_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<BuildBundleArgs, &'static str> {
+    let mut case_id = None;
+    let mut paths = BundlePaths::default();
+    let mut output = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--case") if case_id.is_none() => {
+                let id = bundle_text(args.next())?;
+                scope::validate_case_id(&id)?;
+                case_id = Some(id);
+            }
+            Some("--map") if paths.map.is_none() => paths.map = Some(bundle_file(args.next())?),
+            Some("--output") if output.is_none() => output = Some(bundle_file(args.next())?),
+            Some("--slot") => {
+                if paths.slots.len() >= bundle::MAX_SLOTS {
+                    return Err("bundle slot limit exceeded");
+                }
+                let id = bundle_text(args.next())?;
+                scope::validate_case_id(&id)?;
+                if paths.slots.iter().any(|slot| slot.id == id) {
+                    return Err("duplicate bundle slot id");
+                }
+                let name = bundle_text(args.next())?;
+                let kind = Kind::ALL
+                    .into_iter()
+                    .find(|kind| kind.name() == name)
+                    .ok_or("unsupported bundle slot kind")?;
+                let route = match bundle_text(args.next())? {
+                    value if value == "-" => None,
+                    value if value.starts_with('/') => Some(value),
+                    _ => return Err("bundle slot route must be a route label or -"),
+                };
+                let file = bundle_file(args.next())?;
+                paths.slots.push(SlotInput {
+                    id,
+                    kind,
+                    route,
+                    file,
+                });
+            }
+            _ => return Err("unknown or duplicate bundle option; see --help"),
+        }
+    }
+    let case_id = case_id.ok_or("missing case id")?;
+    if paths.map.is_none() {
+        if paths.slots.is_empty() {
+            return Err("select a map or at least one bundle slot");
+        }
+        if paths.slots.iter().any(|slot| slot.route.is_some()) {
+            return Err("bundle route associations require a map");
+        }
+    }
+    Ok(BuildBundleArgs {
+        case_id,
+        paths,
+        output,
+    })
+}
+
+struct CompareBundleArgs {
+    before: PathBuf,
+    after: PathBuf,
+    output: Option<PathBuf>,
+}
+
+fn bundle_compare_args(
+    args: impl Iterator<Item = OsString>,
+) -> Result<CompareBundleArgs, &'static str> {
+    let mut opts = options(args, &["--before", "--after", "--output"])?;
+    let before = bundle_file(opts.remove("--before"))?;
+    let after = bundle_file(opts.remove("--after"))?;
+    let output = opts
+        .remove("--output")
+        .map(|value| bundle_file(Some(value)))
+        .transpose()?;
+    Ok(CompareBundleArgs {
+        before,
+        after,
+        output,
+    })
+}
+
 fn read_bounded(path: &Path) -> Result<String, &'static str> {
     artifact::read_text(path, scope::MAX_ARTIFACT_BYTES)
 }
@@ -78,6 +190,17 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("bundle-build") => {
+            let args = bundle_build_args(args)?;
+            let result = bundle::build_paths(&args.case_id, &args.paths)?;
+            (json(&result)?, args.output, 0)
+        }
+        Some("bundle-compare") => {
+            let args = bundle_compare_args(args)?;
+            let before = bundle::read_bundle(&args.before)?;
+            let after = bundle::read_bundle(&args.after)?;
+            (json(&bundle::compare(&before, &after)?)?, args.output, 0)
+        }
         Some("config-review") => {
             let mut opts = options(args, &["--format", "--input", "--output"])?;
             let name = take_text(&mut opts, "--format")?.ok_or("missing configuration format")?;
@@ -489,5 +612,202 @@ fn main() -> std::process::ExitCode {
             eprintln!("auditglass: {e}");
             std::process::ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod bundle_cli_args {
+    use super::*;
+
+    fn build(args: &[&str]) -> Result<BuildBundleArgs, &'static str> {
+        bundle_build_args(args.iter().map(OsString::from))
+    }
+
+    fn compare(args: &[&str]) -> Result<CompareBundleArgs, &'static str> {
+        bundle_compare_args(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn repeatable_slot_arguments_preserve_explicit_associations_and_native_paths() {
+        let parsed = build(&[
+            "--slot",
+            "src",
+            "source",
+            "/owned#/client",
+            "źródło.json",
+            "--case",
+            "audit-1",
+            "--output",
+            "wynik.json",
+            "--slot",
+            "cfg",
+            "config",
+            "-",
+            "./--config.json",
+            "--map",
+            "map.json",
+        ])
+        .unwrap();
+        assert_eq!(parsed.case_id, "audit-1");
+        assert_eq!(parsed.paths.map, Some(PathBuf::from("map.json")));
+        assert_eq!(parsed.output, Some(PathBuf::from("wynik.json")));
+        assert_eq!(parsed.paths.slots.len(), 2);
+        assert_eq!(parsed.paths.slots[0].id, "src");
+        assert_eq!(parsed.paths.slots[0].kind, Kind::Source);
+        assert_eq!(
+            parsed.paths.slots[0].route.as_deref(),
+            Some("/owned#/client")
+        );
+        assert_eq!(parsed.paths.slots[0].file, PathBuf::from("źródło.json"));
+        assert_eq!(parsed.paths.slots[1].id, "cfg");
+        assert_eq!(parsed.paths.slots[1].kind, Kind::Config);
+        assert_eq!(parsed.paths.slots[1].route, None);
+        assert_eq!(parsed.paths.slots[1].file, PathBuf::from("./--config.json"));
+        assert!(build(&["--case", "map-only", "--map", "map.json"]).is_ok());
+    }
+
+    #[test]
+    fn malformed_build_arguments_reject_before_artifact_access() {
+        for args in [
+            vec![],
+            vec!["--case", "audit"],
+            vec!["--map", "map.json"],
+            vec!["--case", "audit", "--map", "--output"],
+            vec!["--case", "audit", "--map", ""],
+            vec!["--case", "audit", "--map", "map.json", "--case", "other"],
+            vec![
+                "--case",
+                "audit",
+                "--map",
+                "map.json",
+                "--map",
+                "duplicate.json",
+            ],
+            vec![
+                "--case", "audit", "--map", "map.json", "--output", "a.json", "--output", "b.json",
+            ],
+            vec!["--case", "audit", "--slot", "s", "source", "-"],
+            vec![
+                "--case",
+                "audit",
+                "--slot",
+                "s",
+                "unknown",
+                "-",
+                "result.json",
+            ],
+            vec![
+                "--case",
+                "audit",
+                "--slot",
+                "s",
+                "source",
+                "relative",
+                "result.json",
+            ],
+            vec![
+                "--case",
+                "audit",
+                "--slot",
+                "s",
+                "source",
+                "/not-associated",
+                "result.json",
+            ],
+            vec!["--case", "audit", "--slot", "s", "source", "-", "--output"],
+            vec![
+                "--case", "audit", "--slot", "s", "source", "-", "a.json", "--slot", "s", "config",
+                "-", "b.json",
+            ],
+            vec![
+                "--case",
+                "audit",
+                "--slot",
+                "bad/id",
+                "source",
+                "-",
+                "result.json",
+            ],
+            vec!["--case", "audit", "--map", "map.json", "unexpected"],
+        ] {
+            assert!(build(&args).is_err());
+        }
+        let mut args = vec!["--case".to_owned(), "audit".to_owned()];
+        for i in 0..bundle::MAX_SLOTS {
+            args.extend([
+                "--slot".to_owned(),
+                format!("slot-{i}"),
+                "source".to_owned(),
+                "-".to_owned(),
+                "result.json".to_owned(),
+            ]);
+        }
+        assert_eq!(
+            bundle_build_args(args.iter().map(OsString::from))
+                .unwrap()
+                .paths
+                .slots
+                .len(),
+            bundle::MAX_SLOTS
+        );
+        args.extend(["--slot", "overflow", "source", "-", "result.json"].map(str::to_owned));
+        assert!(bundle_build_args(args.iter().map(OsString::from)).is_err());
+    }
+
+    #[test]
+    fn compare_validates_both_paths_and_optional_output_before_reads() {
+        let parsed = compare(&[
+            "--after",
+            "after.json",
+            "--output",
+            "delta.json",
+            "--before",
+            "before.json",
+        ])
+        .unwrap();
+        assert_eq!(parsed.before, PathBuf::from("before.json"));
+        assert_eq!(parsed.after, PathBuf::from("after.json"));
+        assert_eq!(parsed.output, Some(PathBuf::from("delta.json")));
+        for args in [
+            vec![],
+            vec!["--before", "before.json"],
+            vec!["--before", "before.json", "--after", ""],
+            vec!["--before", "--after", "--output", "unused.json"],
+            vec![
+                "--before",
+                "a.json",
+                "--after",
+                "b.json",
+                "--after",
+                "duplicate.json",
+            ],
+            vec![
+                "--before", "a.json", "--after", "b.json", "--output", "--before",
+            ],
+            vec![
+                "--before",
+                "a.json",
+                "--after",
+                "b.json",
+                "--case",
+                "unexpected",
+            ],
+        ] {
+            assert!(compare(&args).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_bundle_file_arguments_may_be_non_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+        let native = OsString::from_vec(vec![b'a', 0xff, b'.', b'j']);
+        let mut args = ["--case", "audit", "--slot", "src", "source", "-"]
+            .map(OsString::from)
+            .to_vec();
+        args.push(native.clone());
+        let parsed = bundle_build_args(args.into_iter()).unwrap();
+        assert_eq!(parsed.paths.slots[0].file, PathBuf::from(native.clone()));
+        assert!(bundle_build_args(vec![OsString::from("--case"), native].into_iter()).is_err());
     }
 }

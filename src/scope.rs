@@ -47,6 +47,28 @@ pub fn validate_artifact(input: &[u8], max_bytes: usize) -> Result<&str, &'stati
     std::str::from_utf8(input).map_err(|_| "artifact is not UTF-8 text")
 }
 
+/// Shared simple route identity for the local navigator and offline exports.
+/// This is path syntax only, never URL or network authorization.
+pub const MAX_ROUTE_BYTES: usize = 1024;
+
+pub fn route_path_allowed(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.contains("//")
+        && path.len() <= MAX_ROUTE_BYTES
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/-_.~".contains(&b))
+        && !path.split('/').any(|p| matches!(p, "." | ".."))
+}
+
+pub fn export_route_allowed(route: &str) -> bool {
+    route.len() <= MAX_ROUTE_BYTES
+        && match route.split_once('#') {
+            Some((path, hash)) => route_path_allowed(path) && route_path_allowed(hash),
+            None => route_path_allowed(route),
+        }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

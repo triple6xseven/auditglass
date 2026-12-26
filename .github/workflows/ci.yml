@@ -30,6 +30,10 @@ jobs:
         if: runner.os == 'Windows'
       - run: python tasks/source_review_acceptance.py target/release/auditglass
         if: runner.os == 'Linux'
+      - run: python tasks/bundle_acceptance.py target/release/auditglass.exe
+        if: runner.os == 'Windows'
+      - run: python tasks/bundle_acceptance.py target/release/auditglass
+        if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:

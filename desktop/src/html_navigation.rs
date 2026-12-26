@@ -5,7 +5,8 @@ use serde::Serialize;
 use std::collections::HashSet;
 use url::Url;
 
-const MAX_PATH: usize = 1024;
+pub(crate) use auditglass::scope::{export_route_allowed, route_path_allowed as path_allowed};
+const MAX_PATH: usize = auditglass::scope::MAX_ROUTE_BYTES;
 const MAX_LINKS: usize = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,24 +21,6 @@ pub struct LinkResult {
     pub skipped_links: usize,
     pub links_truncated: bool,
     pub base_unsupported: bool,
-}
-
-pub(crate) fn path_allowed(path: &str) -> bool {
-    path.starts_with('/')
-        && !path.contains("//")
-        && path.len() <= MAX_PATH
-        && path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/-_.~".contains(&b))
-        && !path.split('/').any(|p| matches!(p, "." | ".."))
-}
-
-pub(crate) fn export_route_allowed(route: &str) -> bool {
-    route.len() <= MAX_PATH
-        && match route.split_once('#') {
-            Some((path, hash)) => path_allowed(path) && path_allowed(hash),
-            None => path_allowed(route),
-        }
 }
 
 pub(crate) fn exported_url(origin: &Url, route: &str) -> Option<Url> {
