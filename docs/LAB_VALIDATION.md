@@ -123,3 +123,47 @@ must be split into smaller source units, not interpreted as clean.
 - Packaged acceptance verifies exact boundary controls, nested and scoped
   package duplicate handling, unsupported coverage and equivalent JSON,
   directory and compressed ZIP inputs.
+
+## 0.16 — independent Java source-review quality baseline
+
+[OWASP Benchmark Java 1.2](https://owasp.org/projects/benchmark?tab=java-test-cases)
+reference checkout, public upstream commit
+`86d670ff5ef683a73ba81926c7ba69412e77d364`. Reference label CSV
+SHA-256 `1809f6a690c6cf7dd6685df6ebe2eef8fe3ca93d19a7ca0ce45987ca4f5d78e1`.
+
+The optimized AuditGlass 0.16 CLI at main `409fe43` was evaluated on
+all 504 SQL-labeled Java cases (272 positive, 232 negative); the other
+2,236 cases in ten categories were deliberately not evaluated. All 504
+files parsed; 421 informational observations across 324 files, every
+observation unresolved. Two separate complete runs produced identical
+aggregate values except for elapsed time (about 0.65–0.70 s per run in
+the Linux cloud, including CLI process startup). No Java program was
+built, started or executed, no web request sent, and no vulnerability
+was exploited.
+
+For illustration only, treating each kind of *candidate* as a binary
+prediction yields these confusion matrices; the actual tool does not
+make such predictions and these are **not official OWASP scanner scores**.
+
+| Candidate proxy | TP | FN | FP | TN | TPR | FPR | TPR − FPR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Any candidate | 174 | 98 | 150 | 82 | 63.97% | 64.66% | −0.68 pp |
+| Inline assembly only | 0 | 272 | 0 | 232 | 0% | 0% | 0 pp |
+
+The current rule is not a discriminating vulnerability detector.
+An unresolved candidate is not a positive finding, and an empty report
+is not evidence of a safe application. These measurements do not support
+a claim that AuditGlass passed the benchmark or a high-difficulty pentest.
+The baseline is for defensive review of the tool's limitations only.
+
+Developer-only reproducibility command (existing local reference checkout
+and release CLI; not required for desktop users):
+
+```text
+python tasks/benchmark_java_baseline.py PATH_TO_AUDITGLASS_CLI PATH_TO_BENCHMARKJAVA
+```
+
+The evaluator validates the reference label hash and case count, invokes
+only the existing offline source-review entry point, emits aggregate data
+(no source text or case-by-case results), and withholds rate statistics
+and exits nonzero if any reference SQL case is unavailable.

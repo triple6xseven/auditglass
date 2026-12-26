@@ -359,6 +359,11 @@ exposes five additional read-only language-specific source review tools,
 using the same core with a smaller 256 KiB text limit and bounded output.
 No MCP tool opens a filename, runs a command or contacts a target.
 
+**Independent quality baseline:** all 504 OWASP Benchmark Java SQL cases
+were parsed. Candidate presence did not distinguish positive and negative
+reference cases (63.97% vs 64.66%); no vulnerability or pentest success is
+claimed. See [the measured baseline](docs/LAB_VALIDATION.md#016--independent-java-source-review-quality-baseline).
+
 ## Site Inventory (v0.12)
 
 The native **Site Inventory** workspace and the packaged
