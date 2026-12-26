@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AuditGlass Network Studio</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <div class="brand">
+        <h1>AuditGlass <span>Network Studio</span></h1>
+        <p>Privacy-filtered response evidence · local session only</p>
+      </div>
+      <div class="badge" id="session-badge">STOPPED</div>
+    </header>
+
+    <section class="toolbar card" aria-label="Session controls">
+      <div class="controls">
+        <button id="start" class="button primary" type="button">Start observing</button>
+        <button id="stop" class="button" type="button" disabled>Stop</button>
+        <button id="clear" class="button" type="button">Stop &amp; clear</button>
+      </div>
+      <p class="hint">Only completed response events received after Start in the inspected tab. No request URLs or bodies. Stop before leaving your authorized scope.</p>
+      <p id="status" class="status" role="status" aria-live="polite">Stopped. No listener is registered.</p>
+    </section>
+
+    <div class="workspace">
+      <section class="card ledger-card" aria-labelledby="ledger-title">
+        <div class="section-title">
+          <div>
+            <p class="eyebrow">01 / Response ledger</p>
+            <h2 id="ledger-title">Captured subset</h2>
+          </div>
+          <p class="counter" id="ledger-count">0 / 32</p>
+        </div>
+        <div class="filters" aria-label="Display filters">
+          <label>Status
+            <select id="status-filter">
+              <option value="all">All</option>
+              <option value="2">2xx</option>
+              <option value="3">3xx</option>
+              <option value="4">4xx</option>
+              <option value="5">5xx</option>
+            </select>
+          </label>
+          <label>Method
+            <select id="method-filter">
+              <option value="all">All</option>
+              <option>GET</option><option>HEAD</option><option>POST</option>
+              <option>PUT</option><option>PATCH</option><option>DELETE</option>
+              <option>OPTIONS</option><option>CONNECT</option><option>TRACE</option>
+              <option>OTHER</option>
+            </select>
+          </label>
+          <label>Duration
+            <select id="duration-filter">
+              <option value="all">All</option>
+              <option value="100">100+ ms</option>
+              <option value="500">500+ ms</option>
+              <option value="1000">1,000+ ms</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">Filters change the view, not the retained ledger.</p>
+        <div class="entry-head" aria-hidden="true">
+          <span>#</span><span>Method</span><span>Status</span><span>Duration</span>
+        </div>
+        <ul class="ledger" id="ledger" aria-label="Completed responses"></ul>
+        <p class="empty" id="empty">No retained responses.</p>
+      </section>
+
+      <section class="card editor-card" aria-labelledby="editor-title">
+        <div class="section-title">
+          <div>
+            <p class="eyebrow">02 / Local evidence editor</p>
+            <h2 id="editor-title">Header snippet</h2>
+          </div>
+          <p class="counter" id="selection">No selection</p>
+        </div>
+        <label for="editor" class="hint">Select a row, review or edit the normalized allowed fields, then export locally.</label>
+        <textarea id="editor" rows="12" maxlength="8192" disabled
+          spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off"
+          placeholder="No response selected."></textarea>
+        <p class="hint" id="coverage">CSP and cookie fields are never collected; omitted fields are unknown.</p>
+        <div class="controls editor-actions">
+          <button id="restore" class="button" type="button" disabled>Restore snippet</button>
+          <button id="export" class="button primary" type="button" disabled>Export filtered headers</button>
+        </div>
+        <p id="editor-status" class="status" role="status" aria-live="polite"></p>
+        <aside class="notice">
+          <strong>Incomplete evidence, not a full HTTP capture.</strong>
+          <p>Only recognized Content-Type media types, HSTS, nosniff, X-Frame-Options and Referrer-Policy values may be exported. CSP, Set-Cookie, URLs and arbitrary values are excluded. The status line is an analyzer-compatible format, not a recorded HTTP protocol. The offline analyzer may report omitted headers as absent; these are not assessed by this snippet.</p>
+        </aside>
+      </section>
+    </div>
+
+    <footer class="hint">No HAR import, traffic replay, interception, cookie access or network writes. Maximum 32 responses, discarded when this panel closes.</footer>
+  </main>
+</body>
+</html>

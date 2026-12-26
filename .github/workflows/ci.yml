@@ -49,3 +49,68 @@ jobs:
           name: auditglass-linux-x64
           path: linux
       - run: cmp windows/acceptance.json linux/acceptance.json
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: cargo +stable fmt --manifest-path desktop/Cargo.toml --all -- --check
+      - run: cargo +stable clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+      - run: cargo +stable test --locked --manifest-path desktop/Cargo.toml --all-targets
+      - run: cargo +stable build --locked --manifest-path desktop/Cargo.toml --release
+      - name: Real local HTTP/TLS lab (Windows)
+        if: runner.os == 'Windows'
+        run: python tasks/live_acceptance.py desktop/target/release/auditglass-webcheck.exe desktop/target/live-acceptance.json
+      - name: Real local HTTP/TLS lab (Linux)
+        if: runner.os == 'Linux'
+        run: python tasks/live_acceptance.py desktop/target/release/auditglass-webcheck desktop/target/live-acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: auditglass-desktop-windows-x64
+          path: |
+            desktop/target/release/auditglass-desktop.exe
+            desktop/target/release/auditglass-webcheck.exe
+            desktop/target/live-acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: auditglass-desktop-linux-x64
+          path: |
+            desktop/target/release/auditglass-desktop
+            desktop/target/release/auditglass-webcheck
+            desktop/target/live-acceptance.json
+      - name: Install native headless display dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libegl1 libgl1-mesa-dri
+      - name: Native GUI smoke (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 timeout 20s desktop/target/release/auditglass-desktop --smoke
+      - name: Native GUI smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process desktop/target/release/auditglass-desktop.exe -ArgumentList '--smoke' -PassThru
+          if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "GUI smoke timed out" }
+          if ($p.ExitCode -ne 0) { throw "GUI smoke exited $($p.ExitCode)" }
+  chrome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test extension/tests/*.test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auditglass-chrome-extension
+          path: |
+            extension/manifest.json
+            extension/*.html
+            extension/*.css
+            extension/*.js

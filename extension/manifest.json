@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "AuditGlass Companion",
+  "version": "0.1.0",
+  "description": "Explicit, local inventory of the current HTTP(S) page's security configuration signals.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "AuditGlass \u2014 inspect current tab",
+    "default_popup": "popup.html"
+  },
+  "devtools_page": "devtools.html"
+}

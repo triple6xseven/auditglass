@@ -123,31 +123,8 @@ struct RawReport {
 }
 
 fn valid_id(id: &str) -> bool {
-    // IDs are emitted by our registered rules only. A report importer cannot
-    // use a syntactically valid but arbitrary ID to smuggle text into a diff.
-    matches!(
-        id,
-        "hsts.absent"
-            | "hsts.age"
-            | "hsts.multiple"
-            | "mime.nosniff"
-            | "doc.type-unknown"
-            | "doc.csp"
-            | "doc.framing"
-            | "doc.referrer-wide"
-            | "doc.referrer-default"
-            | "cookie.unparsed"
-            | "cookie.secure"
-            | "cookie.httponly"
-            | "cookie.samesite"
-            | "cookie.none-insecure"
-            | "browser.insecure-context"
-            | "browser.mixed-content"
-            | "browser.insecure-forms"
-            | "browser.third-party-scripts"
-            | "browser.third-party-cookies"
-            | "advisory.exact-match"
-    )
+    // IDs must belong to the closed, versioned registry.
+    crate::catalog::lookup(id).is_some()
 }
 
 fn canonical_indicator(indicator: &str) -> bool {

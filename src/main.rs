@@ -1,16 +1,22 @@
 #![forbid(unsafe_code)]
-use auditglass::{Inputs, analyze_with_advisories, compare, receipt, report, scope, snapshot};
+use auditglass::{
+    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, receipt, report, scope,
+    snapshot,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.2 — local defensive web evidence analysis\n",
+    "AuditGlass 0.3 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
     "  auditglass verify --report FILE --sha256 HASH [--output FILE]\n",
+    "  auditglass assets --inventory FILE [--asset LABEL] [--port PORT] [--transport tcp|udp] [--product TEXT] [--observed-after UNIX_SECONDS] [--output FILE]\n",
+    "  auditglass assets-compare --before FILE --after FILE [--output FILE]\n",
+    "  auditglass catalog [--output FILE]\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
 );
 
@@ -45,71 +51,8 @@ fn required_file(options: &mut Opts, key: &str) -> Result<PathBuf, &'static str>
     take_path(options, key).ok_or("missing required file option")
 }
 
-fn validate_path(_path: &Path) -> Result<(), &'static str> {
-    // Refuse non-local Windows path namespaces before any filesystem call.
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        if let Some(Component::Prefix(prefix)) = _path.components().next() {
-            if !matches!(prefix.kind(), Prefix::Disk(_)) {
-                return Err("network and device path namespaces are not supported");
-            }
-        }
-        // Alternate data streams and reserved DOS devices are not regular artifacts.
-        for component in _path.components() {
-            if let Component::Normal(name) = component {
-                let name = name.to_string_lossy();
-                let stem = name
-                    .split('.')
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(' ')
-                    .to_ascii_uppercase();
-                if name.contains(':')
-                    || matches!(
-                        stem.as_str(),
-                        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-                    )
-                    || (stem.starts_with("COM") || stem.starts_with("LPT"))
-                        && stem.chars().count() == 4
-                        && stem
-                            .chars()
-                            .last()
-                            .is_some_and(|c| matches!(c, '1'..='9' | '¹' | '²' | '³'))
-                {
-                    return Err("device names and alternate streams are not supported");
-                }
-            }
-        }
-    }
-    Ok(())
-}
-fn read_exact(path: &Path, max_bytes: usize) -> Result<String, &'static str> {
-    validate_path(path)?;
-    // Preflight rejects FIFOs and symlinks before opening; verify the opened handle too.
-    // The operator must choose a trusted local directory, not an adversarial filesystem.
-    let before = std::fs::symlink_metadata(path).map_err(|_| "cannot inspect artifact")?;
-    if !before.is_file() || before.len() > max_bytes as u64 {
-        return Err("artifact is not a bounded regular file");
-    }
-    let f = std::fs::File::open(path).map_err(|_| "cannot open local artifact")?;
-    let meta = f.metadata().map_err(|_| "cannot inspect artifact")?;
-    if !meta.is_file() || meta.len() > max_bytes as u64 {
-        return Err("artifact is not a bounded regular file");
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    f.take(max_bytes as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "cannot read local artifact")?;
-    scope::validate_artifact(&bytes, max_bytes)?;
-    String::from_utf8(bytes).map_err(|_| "invalid UTF-8 artifact")
-}
 fn read_bounded(path: &Path) -> Result<String, &'static str> {
-    let mut text = read_exact(path, scope::MAX_ARTIFACT_BYTES)?;
-    if text.starts_with('\u{feff}') {
-        text.drain(..3);
-    }
-    Ok(text)
+    artifact::read_text(path, scope::MAX_ARTIFACT_BYTES)
 }
 struct Output {
     data: String,
@@ -177,12 +120,12 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
         }
         Some("compare") => {
             let mut opts = options(args, &["--before", "--after", "--output"])?;
-            let before = read_exact(
+            let before = artifact::read_exact(
                 &required_file(&mut opts, "--before")?,
                 snapshot::MAX_REPORT_BYTES,
             )?;
             let before = snapshot::parse(before.strip_prefix('\u{feff}').unwrap_or(&before))?;
-            let after = read_exact(
+            let after = artifact::read_exact(
                 &required_file(&mut opts, "--after")?,
                 snapshot::MAX_REPORT_BYTES,
             )?;
@@ -195,7 +138,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
         }
         Some("receipt") => {
             let mut opts = options(args, &["--report", "--output"])?;
-            let input = read_exact(
+            let input = artifact::read_exact(
                 &required_file(&mut opts, "--report")?,
                 snapshot::MAX_REPORT_BYTES,
             )?;
@@ -208,7 +151,7 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
         Some("verify") => {
             let mut opts = options(args, &["--report", "--sha256", "--output"])?;
             let hash = take_text(&mut opts, "--sha256")?.ok_or("missing expected SHA-256")?;
-            let input = read_exact(
+            let input = artifact::read_exact(
                 &required_file(&mut opts, "--report")?,
                 snapshot::MAX_REPORT_BYTES,
             )?;
@@ -217,6 +160,64 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
                 json(&serde_json::json!({"schema":1,"verified":verified}))?,
                 take_path(&mut opts, "--output"),
                 u8::from(!verified),
+            )
+        }
+        Some("assets") => {
+            let mut opts = options(
+                args,
+                &[
+                    "--inventory",
+                    "--asset",
+                    "--port",
+                    "--transport",
+                    "--product",
+                    "--observed-after",
+                    "--output",
+                ],
+            )?;
+            let inventory =
+                assets::parse(&read_bounded(&required_file(&mut opts, "--inventory")?)?)?;
+            let port = take_text(&mut opts, "--port")?
+                .map(|s| s.parse::<u16>().map_err(|_| "invalid port"))
+                .transpose()?;
+            let observed_after = take_text(&mut opts, "--observed-after")?
+                .map(|s| {
+                    s.parse::<u64>()
+                        .map_err(|_| "invalid observation timestamp")
+                })
+                .transpose()?;
+            let filter = assets::Filter {
+                port,
+                transport: take_text(&mut opts, "--transport")?,
+                product: take_text(&mut opts, "--product")?,
+                asset: take_text(&mut opts, "--asset")?,
+                observed_after,
+            };
+            let records = assets::search(&inventory, &filter)?;
+            (
+                json(
+                    &serde_json::json!({"schema":1,"case_id":inventory.case_id,"summary":assets::summarize(&inventory),"matching":records.len(),"records":records}),
+                )?,
+                take_path(&mut opts, "--output"),
+                0,
+            )
+        }
+        Some("assets-compare") => {
+            let mut opts = options(args, &["--before", "--after", "--output"])?;
+            let before = assets::parse(&read_bounded(&required_file(&mut opts, "--before")?)?)?;
+            let after = assets::parse(&read_bounded(&required_file(&mut opts, "--after")?)?)?;
+            (
+                json(&assets::compare(&before, &after)?)?,
+                take_path(&mut opts, "--output"),
+                0,
+            )
+        }
+        Some("catalog") => {
+            let mut opts = options(args, &["--output"])?;
+            (
+                json(&serde_json::json!({"schema":1,"rules":catalog::RULES}))?,
+                take_path(&mut opts, "--output"),
+                0,
             )
         }
         _ => return Err("unknown command; see --help"),
@@ -239,12 +240,7 @@ fn main() -> std::process::ExitCode {
                 output.push('\n');
             }
             let written = if let Some(path) = path {
-                validate_path(&path).and_then(|_| {
-                    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)
-                        .map_err(|_| "cannot create new output file (existing files are not overwritten)")?;
-                    file.write_all(output.as_bytes()).and_then(|_| file.flush())
-                        .map_err(|_| "cannot complete output file")
-                })
+                artifact::write_new(&path, output.as_bytes())
             } else {
                 io::stdout()
                     .lock()

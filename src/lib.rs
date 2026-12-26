@@ -2,10 +2,14 @@
 use serde::Serialize;
 
 pub mod advisory;
+pub mod artifact;
+pub mod assets;
 pub mod browser;
+pub mod catalog;
 pub mod compare;
 pub mod headers;
 pub mod intel;
+pub mod lab;
 pub mod receipt;
 pub mod report;
 pub mod scope;

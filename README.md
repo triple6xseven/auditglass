@@ -1,7 +1,7 @@
 # AuditGlass
-**v0.2.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.3.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
-AuditGlass turns operator-supplied, bounded evidence into deterministic reports. It does not connect to websites, inspect browser profiles, execute commands, exploit systems, capture credentials, or perform post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
+AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
 ## Quick start (Windows / Kali Linux)
 
@@ -21,6 +21,40 @@ cargo build --locked --release
 ```
 
 CI is configured to compile and test on Windows and Linux and attach native executables to the successful workflow run. The project is MIT licensed.
+
+## Native desktop (v0.3)
+
+The Rust native workbench is a separate crate, keeping core CLI builds independent of graphics and TLS dependencies.
+
+```powershell
+cargo build --locked --manifest-path desktop/Cargo.toml --release
+.\desktop\target\release\auditglass-desktop.exe
+```
+
+On Linux run `./desktop/target/release/auditglass-desktop` (X11 or Wayland, an OpenGL-capable system; the native file chooser uses the desktop portal, and paths may be typed manually). Requires Rust 1.95+ for egui 0.38.1; the core CLI MSRV remains 1.85. Four native themes derive palette concepts from the owner's ReflexCore and ZxcLagLab projects, with no imported C# or traffic-control code. The built-in synthetic demo needs no files.
+
+- **Live Web Check:** one operator-approved HEAD or GET to an exact HTTPS URL, or numeric-loopback HTTP lab; verifies normal TLS, does not auto-follow redirects or retry, reads response headers only. No cookie store, credentials, proxy, query parameters, crawling or payloads. Captured cookie flags are aggregated without values. Server GET behavior may still have effects; choose HEAD and only authorized targets.
+- **HTTP Workbench:** editable bounded local request/response text, static protocol observations, exact line diff, Base64 and percent transforms. Nothing edited is sent. No automatic raw text export, clipboard or persistence.
+- **Asset Intelligence:** import owned service-observation JSON, search by exact label/port/transport, product substring and observation time, inspect counts and compare snapshots. This is not a global Shodan dataset, scanner or current-state proof.
+- **Rule Catalog:** stable IDs and input-source descriptors; no dynamic arbitrary execution.
+
+CLI equivalents:
+
+```powershell
+cargo run -- assets --inventory examples/assets.json --port 443
+cargo run -- catalog
+.\desktop\target\release\auditglass-webcheck.exe --i-own-target --url http://127.0.0.1:8080/
+```
+
+## Chrome companion (unpacked MV3)
+
+From Chrome's Extensions page enable Developer mode, choose Load unpacked and select the repository's `extension` directory (or unzip the CI extension artifact first). Open the popup on your authorized active HTTP(S) tab and explicitly analyze; export JSON and import it as Browser inventory in AuditGlass. The popup uses only activeTab and scripting. It never requests cookies/history/host permissions, and unknown cookie observations are explicit `null`. Counts describe top-frame direct DOM references only, not loads, CSS, srcset or nested frames.
+
+Open Chrome DevTools (F12) and choose **AuditGlass** for the separate bounded Network Studio panel. Explicitly Start/Stop completed-response observations, filter the last 32 records, select an entry and edit/export allowlisted response header text. CSP, cookie and other sensitive values are intentionally omitted from the DevTools subset; omitted evidence must not be interpreted as measured absence. No URL/body capture, request replay, response mutation or automatic collection. No Native Messaging registration is implemented yet; transport is an explicit local export/import.
+
+## Real local acceptance
+
+`python tasks/live_acceptance.py desktop/target/release/auditglass-webcheck desktop/target/live-acceptance.json` runs an actual ephemeral HTTP server on loopback with weak/hardened responses, a controlled redirect, delay and synthetic secret. When OpenSSL is available it also creates an ephemeral untrusted HTTPS certificate and verifies rejection. No external targets are contacted; the known lab result is 4 HTTP requests, no unauthorized extra request. Desktop CI also launches the compiled GUI using a synthetic demo on native Windows and Linux.
 
 ## Implemented
 
@@ -83,10 +117,10 @@ Tests include malformed headers, strict JSON shape, size limits, case identifier
 
 ## Roadmap — not yet implemented
 
-- Local desktop UI, persistent case history and evidence attachments with explicit retention/consent controls.
+- Persistent case history and evidence attachments with explicit retention/consent controls.
 - Import of signed, redacted reports from approved inventory and threat-intelligence providers; provenance and freshness tracked independently from severity.
 - Optional bounded read-only enrichment against explicitly configured services, with operator review before any data leaves the machine.
 - Policy-as-data diagnostics, reproducible regression benchmarks, signed release artifacts, software bill of materials, and independently reviewed safeguards.
-- No arbitrary command or MCP execution, payload deployment, remote control, credential capture, exploitation automation, privilege escalation, or stealth/evasion.
+- No arbitrary command or MCP execution, payload deployment, remote control, credential capture, exploitation automation, privilege escalation, or stealth/evasion. Future acquisition is bounded and explicitly authorized.
 
 For defensive header guidance, see the [OWASP Secure Headers Project](https://owasp.org/projects/secure-headers-project) and [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html). The implemented checks are intentionally limited heuristics, not an OWASP conformance claim.

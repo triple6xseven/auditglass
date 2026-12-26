@@ -15,7 +15,16 @@ struct Inventory {
     third_party_script_count: u32,
     insecure_form_count: u32,
     password_form_count: u32,
-    uses_third_party_cookies: bool,
+    uses_third_party_cookies: CookieObservation,
+}
+
+// A field is still mandatory. null explicitly represents a measurement
+// we did not perform; false is never synthesized for missing evidence.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CookieObservation {
+    Known(bool),
+    Unknown(()),
 }
 
 /// Analyze only aggregate observations. Empty results mean that none of
@@ -89,19 +98,34 @@ pub fn analyze(input: &str) -> Result<Vec<Finding>, &'static str> {
         findings.push(Finding {
             id: "browser.third-party-scripts",
             severity: Severity::Info,
-            title: "Third-party scripts in inventory",
+            title: "Cross-origin script references in inventory",
             detail: format!(
-                "{} third-party script(s) reported. Review vendor ownership and necessity; their presence is not evidence of malicious behavior.",
+                "{} cross-origin script reference(s) reported. Review vendor ownership and necessity; a reference is not evidence of a loaded script or malicious behavior.",
                 inventory.third_party_script_count
             ),
         });
     }
-    if inventory.uses_third_party_cookies {
+    if matches!(
+        inventory.uses_third_party_cookies,
+        CookieObservation::Known(true)
+    ) {
         findings.push(Finding {
             id: "browser.third-party-cookies",
             severity: Severity::Info,
             title: "Third-party cookie use reported",
             detail: "Review privacy requirements and whether cross-site state is necessary. No cookie names or values were collected.".into(),
+        });
+    }
+
+    if matches!(
+        inventory.uses_third_party_cookies,
+        CookieObservation::Unknown(())
+    ) {
+        findings.push(Finding {
+            id: "browser.third-party-cookie-unknown",
+            severity: Severity::Info,
+            title: "Third-party cookie use not measured",
+            detail: "The active-tab companion does not access cookie data. An unknown observation is not a negative result.".into(),
         });
     }
 
@@ -155,6 +179,19 @@ mod tests {
             let err = analyze(&bad).expect_err("invalid inventory was accepted");
             assert!(!err.contains("secret_key") && !err.contains("sensitive_sample"));
         }
+    }
+
+    #[test]
+    fn null_cookie_observation_is_explicit_not_false_or_missing() {
+        let unknown = CLEAN.replace(
+            "\"uses_third_party_cookies\":false",
+            "\"uses_third_party_cookies\":null",
+        );
+        let findings = analyze(&unknown).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "browser.third-party-cookie-unknown");
+        assert!(analyze(&CLEAN.replace(",\"uses_third_party_cookies\":false", "")).is_err());
+        assert!(analyze(&CLEAN.replace("false", "\"false\"")).is_err());
     }
 
     #[test]

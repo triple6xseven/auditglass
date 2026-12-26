@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AuditGlass · Browser Companion</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <div class="brand">
+        <h1>AuditGlass</h1>
+        <p>Browser companion</p>
+      </div>
+      <div class="local-badge"><span aria-hidden="true"></span> Local only</div>
+    </header>
+
+    <section class="workbench" aria-labelledby="workbench-title">
+      <div class="section-title">
+        <div>
+          <p class="eyebrow">01 / Collect</p>
+          <h2 id="workbench-title">Page inventory</h2>
+        </div>
+        <span class="scope">Active tab · top frame</span>
+      </div>
+      <p class="hint">Review a page you’re authorized to inspect. Choose Analyze to collect, then Export to save locally.</p>
+      <div class="actions">
+        <button id="analyze" class="button primary" type="button">Analyze active tab</button>
+        <button id="export" class="button secondary" type="button" disabled>Export inventory JSON</button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true" data-state="idle">Ready for your command.</p>
+    </section>
+
+    <section class="workbench inventory" aria-labelledby="inventory-title">
+      <div class="section-title">
+        <div>
+          <p class="eyebrow">02 / Review</p>
+          <h2 id="inventory-title">Observed signals</h2>
+        </div>
+        <span class="scope neutral">Not a security verdict</span>
+      </div>
+      <dl class="context-grid">
+        <div class="context-item">
+          <dt>Secure context</dt>
+          <dd id="secure-context">—</dd>
+        </div>
+        <div class="context-item">
+          <dt>Third-party cookies</dt>
+          <dd id="cookie-observation">Unknown</dd>
+        </div>
+      </dl>
+      <dl class="metric-grid">
+        <div class="metric">
+          <dt>Mixed-content references</dt>
+          <dd id="mixed-content">—</dd>
+        </div>
+        <div class="metric">
+          <dt>Cross-origin script references</dt>
+          <dd id="third-party-scripts">—</dd>
+        </div>
+        <div class="metric">
+          <dt>Insecure form destinations</dt>
+          <dd id="insecure-forms">—</dd>
+        </div>
+        <div class="metric">
+          <dt>Forms with password fields</dt>
+          <dd id="password-forms">—</dd>
+        </div>
+      </dl>
+      <p class="hint inventory-note">Selected URL references, not resource loads. Declared form destinations, not submissions. Cookies are not inspected.</p>
+    </section>
+
+    <footer class="privacy-panel">
+      <p class="eyebrow">03 / Local JSON</p>
+      <p class="privacy">Only six aggregates. No page URLs, text, password values, cookie details or browsing history. No upload.</p>
+    </footer>
+  </main>
+</body>
+</html>

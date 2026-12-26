@@ -1,0 +1,88 @@
+# Architecture decisions: a local evidence workbench
+
+**Status:** v0.3 design and implementation scope, with a separate proposed next phase. This is not a claim of feature parity with other security products or of completed release verification.
+
+AuditGlass is an operator-controlled, local-first defensive analysis workbench for Windows and Linux. It brings together reviewable evidence, typed observations, comparison, and reporting without becoming an autonomous acquisition or exploitation platform. The operator supplies authorized evidence or selects one explicitly authorized endpoint for a manual header check; the application does not discover targets, control machines, transmit edited messages, or prove that a service is exploitable.
+
+## ADR 01 — One analysis engine, three narrow entry points
+
+**Accepted.** Keep Rust as the engine and build thin presentation adapters. The v0.3 source scope is:
+
+```text
+ CLI (local files)          Desktop (local files / offline text lab)
+          |                              |
+          |                   bounded explicit worker lanes
+          +------------------------------+
+                         |
+               typed artifact admission
+                         |
+     headers / browser / IOC / advisories / local lab
+                         |
+          sanitized findings and typed observations
+                         |
+         v1 report / comparison / integrity receipt
+                         |
+                        UI or explicit local export
+
+ Chrome popup (explicit activeTab)     DevTools (explicit metadata panel)
+                  |                              |
+                  +-------- local JSON / headers --------+
+                                      |
+                         operator-selected import
+```
+
+- **Engine:** the Rust library controls artifact shape, limits, deterministic diagnostics, normalized indicators, report comparison, and SHA-256 receipts. Use serde for versioned schemas rather than hand-parsing JSON. Front ends do not reimplement rules. Receipt verification means equality to an independently trusted digest, not a signature or factual verification.
+- **File boundary:** use the shared local artifact helpers to enforce size, UTF-8, regular-file admission, and exclusive new-file export. Path checks are not a filesystem sandbox or proof of local provenance; choose trusted directories. Report and raw-artifact budgets differ deliberately. Diagnostics do not echo user input or paths.
+- **Desktop:** native eframe/egui, explicit typed jobs, one worker operation at a time; completion wakes the UI rather than polling every frame. Large result views render a bounded visible portion. The offline HTTP lab reviews user-supplied examples, compares revisions and applies explicit local encoding/decoding operations. It does not open a client connection, submit an edited example, or retain laboratory text as general case history.
+- **Chrome MV3:** the popup requests analysis of the current HTTP(S) tab only after a click. It exports six aggregate inventory values, with cookie observation explicitly unknown. The DevTools metadata panel is explicit, bounded and separate from the popup; observations are metadata, not request/response payload capture. No browser history/profile extraction, page secrets, blanket host permission, automatic upload, or direct Native Messaging bridge. The local-file handoff is an intentional trust boundary.
+- **Reporting:** keep observations separate from confidence and scope. A configuration finding is not proof of vulnerability or compromise. A missing observation after comparison is not proof of resolution; different source coverage may explain it. Export only approved structured fields.
+
+## ADR 02 — Borrow the interaction patterns, not active capabilities
+
+**Accepted.** The following primary sources were reviewed for design patterns on 2026-12-26. These are references, not embedded tools, copied implementations, compatibility claims, or endorsements.
+
+| Reference | AuditGlass design decision |
+| --- | --- |
+| PortSwigger [Inspector](https://portswigger.net/burp/documentation/desktop/tools/inspector), [Comparer](https://portswigger.net/burp/documentation/desktop/tools/comparer), [HTTP history](https://portswigger.net/burp/documentation/desktop/tools/proxy/http-history) | Make local evidence navigable through grouped metadata and explicit before/after comparison. Add a searchable historical view only over admitted observations; keep laboratory revisions distinct from observed evidence. No interception, replay, or live message editing. |
+| Wireshark [display filtering](https://www.wireshark.org/docs/wsug_html_chunked/ChWorkDisplayFilterSection.html), [packet details pane](https://www.wireshark.org/docs/wsug_html_chunked/ChUsePacketDetailsPaneSection.html) | Separate stored evidence from its filtered projection. Present typed details and label derived fields, rather than representing calculations as original observations. |
+| [Metasploit module base class](https://docs.metasploit.com/api/Msf/Module.html) | Adopt the architectural idea of a stable descriptor and common interface. AuditGlass modules are compiled, bounded offline analyzers with declared schemas, versions, budgets and outputs, not executable scripts or exploit modules. |
+| [ZAP passive scanner](https://www.zaproxy.org/docs/desktop/addons/passive-scanner/) | Keep diagnostic rules free of side effects on the material they analyze. Apply rules to admitted local artifacts, without operating a proxy or requiring new traffic. |
+| mitmproxy [Flow abstraction](https://github.com/mitmproxy/mitmproxy/blob/main/mitmproxy/flow.py) and [typed HTTP transaction model](https://docs.mitmproxy.org/stable/api/mitmproxy/http.html) | Model related request/response metadata as a typed observation, allowing missing parts and errors explicitly. Never infer a successful exchange from an incomplete sample. There is no live flow control or connection state. |
+| [HackBar](https://github.com/0140454/hackbar) | A manually operated browser-adjacent workbench can reduce context switches. Keep local text transformation and observation review explicit; omit live execution, offensive snippets, automated probing and payload catalogs. |
+| Shodan [indexed device metadata](https://help.shodan.io/the-basics/what-is-shodan), [data timeframes](https://help.shodan.io/mastery/data_timeline) | A searchable observation index needs independent source and freshness metadata. Unlike a global internet index, AuditGlass's proposed index is limited to evidence the operator knowingly imports for their own authorized assets. Imported external records are historical observations, not current reachability or verified vulnerabilities. |
+
+### Visual attribution
+
+The independently implemented Rust palette and browser CSS draw visual inspiration from two owner-controlled MIT projects at inspected commits:
+
+- [ReflexCore, a810a8280c67c47e0523111b72269fea4da30ac8](https://github.com/triple6xseven/ReflexCore/tree/a810a8280c67c47e0523111b72269fea4da30ac8), Copyright (c) 2026 triple6xseven (https://github.com/triple6xseven) and ReflexCore contributors; [MIT license](https://github.com/triple6xseven/ReflexCore/blob/a810a8280c67c47e0523111b72269fea4da30ac8/LICENSE).
+- [ZxcLagLab, ac772da3d440fb52c908eab48ca2e5a3f08506fe](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/tree/ac772da3d440fb52c908eab48ca2e5a3f08506fe), Copyright (c) 2026 Brooks; [MIT license](https://github.com/triple6xseven/ZxcLagLab-Network-testing-tools---lag-simulation/blob/ac772da3d440fb52c908eab48ca2e5a3f08506fe/LICENSE).
+
+Only the palette concepts and visual hierarchy informed the new UI; neither reference's runtime, C#/network logic, nor third-party assets are incorporated.
+
+## ADR 03 — Indexed evidence and provenance, not target discovery
+
+**Partially implemented in v0.3.** A static rule registry now supplies known rule metadata and snapshot admission; the local asset inventory supports latest supplied observations, typed filters, counts and same-case comparison. It is not a historical evidence store or proof a service is currently accessible. Remaining work below is a deliberately constrained case index. Avoid a new generic agent runtime or an opaque scoring system. Build in this order:
+
+1. **Capability registry.** Register built-in pure analyzers and local transforms with a stable identifier, parser/rule version, accepted artifact schema, memory/item limits, and output schema. Select them from a closed typed job set, not arbitrary commands, dynamic plugins, or AI-directed tool calls. The front ends may render descriptors but cannot invent capabilities.
+2. **Asset and observation model.** An asset is an explicitly scoped local case record; its identity does not depend on live name resolution. Each immutable observation has an ID, asset/case reference, source kind, observed and imported times (unknown is valid), source-schema version, analyzer version, completeness and digest of the admitted representation. Separate observed facts, calculated diagnostics and user annotations. A digest binds bytes, not identity or authorization; no secrets or unredacted payloads enter index records.
+3. **Local queries and timeline.** Keep the case's admitted observations unmodified. Build rebuildable indexes by asset ID, source kind, observation time, rule ID and severity. Display filters select rows for presentation only; they neither mutate evidence nor dispatch network operations. Show the total matching/available count and the coverage behind each comparison. Prefer typed local predicates and virtualized rows over scripting or repeatedly scanning/rendering the whole dataset.
+4. **Additional offline input.** Support bounded, pre-sanitized metadata exports from authorized local PCAP analyses, not raw packet capture, payload reassembly, credential inspection or privileged network drivers. Use explicit typed fields (protocol class, length/count, source reference, time, coverage) and reject unsupported records. An optional provider-import adapter should admit only a user-supplied, scoped and redacted observation file, with provider and freshness separate from local evidence. No automatic external lookup, crawling, global scanning or bulk target indexing.
+5. **Explicit retention.** Start with a bounded in-memory case index and versioned exports; add durable case storage only after retention, deletion, consent, restart recovery, and duplicate-import semantics are verified. No hidden persistence or sync. The UI displays which evidence is present and what is missing.
+
+### Proof gates for the next implementation
+
+- Local CLI and desktop use the same validated synthetic input and produce equivalent structured results; unknown versions, duplicate records, rejected artifacts and cancellation admit no partial case.
+- A filtered view changes visible rows only. The underlying observation IDs/digests and unfiltered counts stay unchanged; derived fields remain distinguishable from source values.
+- Re-importing the same scoped source follows explicit deduplication semantics. An independently supplied newer observation and an older one both retain provenance; neither silently replaces the other.
+- Fixed-seed, bounded fixtures cover sparse/dense histories, stable ordering, invalid shapes, resource ceilings and large views. Measure render work, parse time and peak allocations against the existing local front end. Report measured results, not assumed speedups.
+- No autonomous network activity, traffic manipulation, credential or cookie collection, arbitrary command execution, exploit automation, C2, privilege escalation, or monitoring of third-party targets. These exclusions are structural boundaries, not runtime switches.
+
+Any future change to acquisition or persistence requires a separate design decision, explicit scope, threat model and independent negative tests.
+
+
+## ADR 04 — Narrow, explicit live response acquisition
+
+**Implemented in desktop v0.3.** The live check is separated from the pure engine and desktop raw editor. The operator confirms the exact endpoint; one HEAD or GET is permitted, bounded by one request and timeouts, using normal TLS validation and no proxy, redirects, retries, cookie store, arbitrary headers or body analysis. Only HTTPS or explicit numeric loopback HTTP for the operator's laboratory is admitted. No query or fragment is accepted by this checker. The sanitized response-header subset feeds the same core rules. Cookie attribute flags are retained only through synthetic placeholders, never raw values. No payload, mutation, target discovery or automation follows.
+
+Acceptance uses an actual ephemeral loopback HTTP service, weak/hardened header controls, 302 redirect and a delayed response, plus an untrusted HTTPS certificate when available. It measures actual response-header time, exact server-side request count and the absence of leaked synthetic raw values. This is a configuration check, not a penetration-test verdict.
