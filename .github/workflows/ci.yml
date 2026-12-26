@@ -1,0 +1,51 @@
+name: Build and verify
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked --all-targets
+      - run: cargo +stable build --locked --release
+      - run: python tasks/smoke.py target/release/auditglass.exe target/acceptance.json
+        if: runner.os == 'Windows'
+      - run: python tasks/smoke.py target/release/auditglass target/acceptance.json
+        if: runner.os == 'Linux'
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: auditglass-windows-x64
+          path: |
+            target/release/auditglass.exe
+            target/acceptance.json
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: auditglass-linux-x64
+          path: |
+            target/release/auditglass
+            target/acceptance.json
+  compare:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: auditglass-windows-x64
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: auditglass-linux-x64
+          path: linux
+      - run: cmp windows/acceptance.json linux/acceptance.json
