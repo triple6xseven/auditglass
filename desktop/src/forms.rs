@@ -255,7 +255,7 @@ fn show_audit(ui: &mut Ui, forms: &mut Forms) -> Option<Job> {
     path_row(
         ui,
         "HTTP headers",
-        "Optional header-only text file",
+        "Full header text or filtered header JSON",
         &mut forms.headers,
         &mut forms.picker_notice,
     );

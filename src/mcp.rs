@@ -65,7 +65,7 @@ impl Tool {
                 "Read the static AuditGlass rule registry and observation descriptions."
             }
             Self::Headers => {
-                "Review one supplied local response header block; no request is sent. Cookie values, header contents and names are not reproduced. Findings are observations, not proof of vulnerability."
+                "Review one supplied complete response header block or coverage-aware filtered JSON; no request is sent. Cookie values, header contents and names are not reproduced. Findings are observations, not proof of vulnerability."
             }
             Self::Browser => {
                 "Review the supplied aggregate browser inventory. Does not open a browser, a URL or a profile."
@@ -88,7 +88,7 @@ impl Tool {
             Self::Headers => Some(Input {
                 key: "headers",
                 bytes: MAX_HEADER_BYTES,
-                description: "Redacted UTF-8 header-only block ending in a blank line; at most 64 KiB. No body, credentials or sensitive values.",
+                description: "Complete UTF-8 header block ending in a blank line or AuditGlass header projection JSON; at most 64 KiB. No body, credentials or sensitive values.",
             }),
             Self::Browser => Some(Input {
                 key: "inventory",

@@ -88,12 +88,12 @@
         <p class="hint" id="coverage">CSP and cookie fields are never collected; omitted fields are unknown.</p>
         <div class="controls editor-actions">
           <button id="restore" class="button" type="button" disabled>Restore snippet</button>
-          <button id="export" class="button primary" type="button" disabled>Export filtered headers</button>
+          <button id="export" class="button primary" type="button" disabled>Export coverage-aware JSON</button>
         </div>
         <p id="editor-status" class="status" role="status" aria-live="polite"></p>
         <aside class="notice">
           <strong>Incomplete evidence, not a full HTTP capture.</strong>
-          <p>Only recognized Content-Type media types, HSTS, nosniff, X-Frame-Options and Referrer-Policy values may be exported. CSP, Set-Cookie, URLs and arbitrary values are excluded. The status line is an analyzer-compatible format, not a recorded HTTP protocol. The offline analyzer may report omitted headers as absent; these are not assessed by this snippet.</p>
+          <p>Only recognized Content-Type media types, HSTS, nosniff, X-Frame-Options and Referrer-Policy values may be exported. CSP, Set-Cookie, URLs and arbitrary values are excluded. The editor shows a formatting envelope, not a recorded HTTP protocol. The JSON export includes explicit coverage flags: omitted CSP/cookie fields remain unassessed, and incomplete or edited projections do not support absence claims.</p>
         </aside>
       </section>
     </div>

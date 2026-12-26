@@ -183,3 +183,24 @@ Primary references: [Dockerfile reference](https://docs.docker.com/reference/doc
 [Kubernetes security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/),
 [npm lockfile format](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json),
 [Cargo metadata format](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html).
+
+## ADR 10 — Coverage is part of evidence, not absence
+
+A filtered DevTools plaintext export is not a full response capture.
+Comparing an identical complete synthetic response with its former filtered
+export yielded two unsupported absence observations (CSP/framing). Keep the
+five existing allowed fields and privacy boundary, but serialize a strict
+versioned JSON projection and explicit limited/edited flags. Preserve this
+metadata through header analysis: uncollected CSP, framing and cookie fields
+always emit an informational coverage marker, and limited/edited input
+cannot support absence assertions. Unknown header coverage participates in
+snapshot comparison as not-comparable changes rather than invented remediation.
+Legacy full raw headers are accepted as operator-supplied full evidence; old
+filtered plaintext lacks the missing coverage metadata and cannot be upgraded
+automatically. Invalid Content-Type syntax is explicit unknown coverage.
+
+External sandbox lessons require application state, code semantics and
+authorization context beyond current analyzers. Locally obtained response
+headers and static deployment/package metadata are valid observations, not
+evidence of challenge completion or exploitability. Training app validation
+reports must distinguish explicit source controls, coverage and unknowns.

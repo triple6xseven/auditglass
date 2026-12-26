@@ -2,12 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  summarizeFinished, headerSnippet, exportHeaderText, filteredLedger, MAX_ENTRIES,
+  summarizeFinished, headerSnippet, exportHeaderText, headerProjection, filteredLedger, MAX_ENTRIES,
 } from "../panel.js";
 
 test("DevTools manifest entry is a local panel registration", async () => {
   const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
   assert.equal(manifest.devtools_page, "devtools.html");
+  assert.deepEqual([...manifest.permissions].sort(), ["activeTab", "scripting"]);
+  assert.equal(manifest.host_permissions, undefined);
+  assert.equal(manifest.background, undefined);
 });
 
 test("completed-response projection never reads forbidden getters or retains their values", () => {
@@ -59,6 +62,20 @@ test("completed-response projection never reads forbidden getters or retains the
   assert.equal(exportHeaderText(snippet.replaceAll("\n", "\r\n")), snippet);
   assert(!JSON.stringify(record).includes("CANARY_SECRET"));
   assert(!snippet.includes("example.invalid"));
+  const projected = headerProjection(record, snippet);
+  assert.deepEqual(JSON.parse(projected), {
+    schema: 1, kind: "auditglass-header-projection", status: 200,
+    limited: true, edited: false,
+    fields: [
+      { name: "Content-Type", value: "text/html" },
+      { name: "Strict-Transport-Security", value: "max-age=43200; includeSubDomains" },
+      { name: "X-Content-Type-Options", value: "nosniff" },
+      { name: "X-Frame-Options", value: "SAMEORIGIN" },
+      { name: "Referrer-Policy", value: "origin, strict-origin-when-cross-origin" },
+    ],
+  });
+  assert(!projected.includes("CANARY_SECRET"));
+  assert.equal(forbiddenReads, 0);
 });
 
 test("projection bounds response status, method, duration, inspected fields and exported size", () => {
@@ -101,6 +118,8 @@ test("projection bounds response status, method, duration, inspected fields and 
   });
   assert.equal(crowded.fields.length, 32);
   assert(crowded.limited);
+  assert.equal(JSON.parse(headerProjection(crowded, headerSnippet(crowded))).limited, true);
+  assert.equal(JSON.parse(headerProjection(crowded, headerSnippet(crowded))).fields.length, 32);
 });
 
 test("edited export refuses unapproved fields, framing, controls or overflow", () => {
@@ -114,13 +133,65 @@ test("edited export refuses unapproved fields, framing, controls or overflow", (
     "HTTP/1.1 200\nX-Frame-Options: DENY\nX-Unknown: CANARY_SECRET",
     "HTTP/1.1 200 OK\n\n",
     "x".repeat(8193),
+    "HTTP/1.1 200\nStrict-Transport-Security: " + "max-age=1;".repeat(50) + "\n\n",
   ]) {
     assert.equal(exportHeaderText(malformed), null);
+    const record = summarizeFinished({ response: { status: 200, headers: [] } });
+    assert.equal(headerProjection(record, malformed), null);
   }
   assert.equal(
     exportHeaderText("HTTP/1.1 302\nContent-Type: text/html; boundary=CANARY_SECRET"),
     "HTTP/1.1 302\nContent-Type: text/html\n\n",
   );
+});
+
+test("typed export preserves semantic edits, duplicate rows and original limits", () => {
+  const record = summarizeFinished({ request: { method: "HEAD" }, response: {
+    status: 200, headers: [
+      { name: "Content-Type", value: "text/html" },
+      { name: "Content-Type", value: "application/json" },
+      { name: "Strict-Transport-Security", value: "max-age=0" },
+      { name: "Strict-Transport-Security", value: "max-age=3600" },
+    ],
+  } });
+  const snippet = headerSnippet(record);
+  const original = JSON.parse(headerProjection(record, snippet));
+  assert.deepEqual(Object.keys(original).sort(), ["edited", "fields", "kind", "limited", "schema", "status"]);
+  assert.deepEqual(original.fields, record.fields);
+  assert.equal(original.edited, false);
+  assert.equal(original.limited, false);
+  // Canonicalization removes only presentation differences, not content.
+  assert.deepEqual(JSON.parse(headerProjection(record, snippet.replaceAll("\n", "\r\n").replace("Content-Type: text/html", "CONTENT-TYPE:    TEXT/HTML"))), original);
+  const changedStatus = snippet.replace("HTTP/1.1 200", "HTTP/1.1 302");
+  assert.equal(JSON.parse(headerProjection(record, changedStatus)).edited, true);
+  const removed = snippet.replace("Content-Type: application/json\n", "");
+  assert.equal(JSON.parse(headerProjection(record, removed)).edited, true);
+  const reordered = snippet.replace("Content-Type: text/html\nContent-Type: application/json", "Content-Type: application/json\nContent-Type: text/html");
+  const swapped = JSON.parse(headerProjection(record, reordered));
+  assert.equal(swapped.edited, true);
+  assert.deepEqual(swapped.fields.slice(0, 2), [record.fields[1], record.fields[0]]);
+  const appended = snippet.replace("\n\n", "\nX-Frame-Options: DENY\n\n");
+  assert.equal(JSON.parse(headerProjection(record, appended)).edited, true);
+  assert.deepEqual(JSON.parse(headerProjection(record, snippet)), original);
+});
+
+test("typed export refuses foreign records without invoking accessor values", () => {
+  let accessed = 0;
+  const forbidden = () => { accessed++; throw new Error("forbidden getter"); };
+  const snippet = "HTTP/1.1 200\n\n";
+  const foreign = [
+    null, { status: "200", limited: false, fields: [] },
+    { status: 200, get limited() { return forbidden(); }, fields: [] },
+    { get status() { return forbidden(); }, limited: false, fields: [] },
+    { status: 200, limited: false, get fields() { return forbidden(); } },
+    { status: 200, limited: false, fields: [{ name: "Set-Cookie", get value() { return forbidden(); } }] },
+    { status: 200, limited: false, fields: [{ name: "Content-Type", get value() { return forbidden(); } }] },
+    { status: 200, limited: false, fields: [{ get name() { return forbidden(); }, value: "CANARY_SECRET" }] },
+    { status: 200, limited: false, fields: [{ name: "content-type", value: "text/html" }] },
+    { status: 200, limited: false, fields: [{ name: "X-Frame-Options", value: "CANARY_SECRET" }] },
+  ];
+  for (const record of foreign) assert.equal(headerProjection(record, snippet), null);
+  assert.equal(accessed, 0);
 });
 
 test("display-only filters never mutate the original ledger", () => {
@@ -143,7 +214,7 @@ test("display-only filters never mutate the original ledger", () => {
 // Chrome or contacting an inspected target. isTrusted is an explicit test
 // input here; browser trust enforcement is provided by Chrome, not this stub.
 test("mock DevTools lifecycle gates collection/export and clears bounded session", async (t) => {
-  let downloadCount = 0, downloadedName = "", blobText;
+  let downloadCount = 0, downloadedName = "", blobText, blobType;
   class Element {
     constructor(tag = "div") {
       this.tag = tag;
@@ -219,7 +290,7 @@ test("mock DevTools lifecycle gates collection/export and clears bounded session
   };
   // No actual download, network request, or user filesystem selection occurs.
   const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL;
-  URL.createObjectURL = blob => { blobText = blob.text(); return "blob:test-local"; };
+  URL.createObjectURL = blob => { blobText = blob.text(); blobType = blob.type; return "blob:test-local"; };
   URL.revokeObjectURL = () => {};
   t.after(() => {
     URL.createObjectURL = originalCreate;
@@ -240,7 +311,11 @@ test("mock DevTools lifecycle gates collection/export and clears bounded session
   const old = listener;
   for (let i = 1; i <= 35; i++) {
     listener({ request: { method: i % 2 ? "GET" : "POST" }, time: i * 50,
-      response: { status: i % 2 ? 200 : 404, headers: [{ name: "X-Frame-Options", value: "DENY" }] } });
+      response: { status: i % 2 ? 200 : 404, headers: [
+        { name: "X-Frame-Options", value: "DENY" },
+        // Force one limited record. Source coverage must survive edit/restore.
+        ...(i === 34 ? [{ name: "X-Frame-Options", value: "CANARY_SECRET" }] : []),
+      ] } });
   }
   flush();
   assert.equal(nodes["ledger-count"].textContent, "32 shown / 32 retained");
@@ -265,8 +340,43 @@ test("mock DevTools lifecycle gates collection/export and clears bounded session
   assert.equal(downloadCount, 0);
   nodes.export.emit("click", true);
   assert.equal(downloadCount, 1);
-  assert.equal(downloadedName, "auditglass-filtered-headers.txt");
-  assert.equal(await blobText, snippet);
+  assert.equal(downloadedName, "auditglass-filtered-headers.json");
+  assert.equal(blobType, "application/json");
+  assert.deepEqual(JSON.parse(await blobText), {
+    schema: 1, kind: "auditglass-header-projection", status: 200,
+    limited: false, edited: false,
+    fields: [{ name: "X-Frame-Options", value: "DENY" }],
+  });
+  // User's valid edit must stay explicit, even if it omits every control.
+  nodes.editor.value = "HTTP/1.1 302\n\n";
+  nodes.editor.emit("input", true);
+  assert(!nodes.export.disabled);
+  nodes.export.emit("click", true);
+  assert.equal(downloadCount, 2);
+  assert.deepEqual(JSON.parse(await blobText), {
+    schema: 1, kind: "auditglass-header-projection", status: 302,
+    limited: false, edited: true, fields: [],
+  });
+  // A bounded collection cannot become complete through editing or restoring.
+  rows[1].emit("click", true);
+  assert.equal(rows[1].dataset.entryId, "34");
+  assert.equal(nodes.editor.value, "HTTP/1.1 404\nX-Frame-Options: DENY\n\n");
+  nodes.editor.value = "HTTP/1.1 404\n\n";
+  nodes.editor.emit("input", true);
+  nodes.export.emit("click", true);
+  assert.equal(downloadCount, 3);
+  assert.deepEqual(JSON.parse(await blobText), {
+    schema: 1, kind: "auditglass-header-projection", status: 404,
+    limited: true, edited: true, fields: [],
+  });
+  nodes.restore.emit("click", true);
+  nodes.export.emit("click", true);
+  assert.equal(downloadCount, 4);
+  assert.deepEqual(JSON.parse(await blobText), {
+    schema: 1, kind: "auditglass-header-projection", status: 404,
+    limited: true, edited: false,
+    fields: [{ name: "X-Frame-Options", value: "DENY" }],
+  });
 
   nodes["status-filter"].value = "4";
   nodes["status-filter"].emit("change", true);

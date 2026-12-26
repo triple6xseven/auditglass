@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod compare;
 pub mod config;
 pub mod exploit_refs;
+mod header_projection;
 pub mod headers;
 pub mod imports;
 pub mod intel;

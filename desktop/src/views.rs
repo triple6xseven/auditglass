@@ -307,8 +307,42 @@ fn compare(ui: &mut Ui, comparison: &Comparison, p: &Palette) {
                 value: comparison.unchanged,
                 marker: p.muted,
             },
+            Stat {
+                label: "Not comparable",
+                value: comparison.not_comparable.len(),
+                marker: severity_color(Severity::Medium, p),
+            },
         ],
         p,
+    );
+    // A one-sided observation may have explicit evidence that the opposite
+    // snapshot did not measure the relevant control. Count that separately
+    // in both directions without rendering rule IDs or source contents.
+    let earlier_unmeasured = comparison
+        .not_comparable
+        .iter()
+        .filter(|change| change.before.is_none() && change.after.is_some())
+        .count();
+    let later_unmeasured = comparison
+        .not_comparable
+        .iter()
+        .filter(|change| change.before.is_some() && change.after.is_none())
+        .count();
+    text(
+        ui,
+        format!(
+            "Earlier measurement unavailable: {earlier_unmeasured} later-only observation(s). Later measurement unavailable: {later_unmeasured} earlier-only observation(s)."
+        ),
+        13.0,
+        p.text,
+        false,
+    );
+    text(
+        ui,
+        "Not comparable means the opposite snapshot explicitly lacked relevant measurement. These are not added or removed findings, severity changes, or evidence of remediation.",
+        13.0,
+        p.muted,
+        false,
     );
     text(
         ui,
@@ -501,6 +535,7 @@ mod tests {
             case_id: "case-fixture".into(),
             added: Vec::new(),
             not_observed: Vec::new(),
+            not_comparable: Vec::new(),
             severity_changed: Vec::new(),
             unchanged: 1,
             indicators_added: 0,
@@ -539,6 +574,78 @@ mod tests {
                 assert!(!output.shapes.is_empty());
                 output.drop_without_applying_deltas();
             }
+        }
+    }
+
+    #[test]
+    fn coverage_limited_changes_render_both_directions_without_disclosure() {
+        use auditglass::compare::Change;
+        use eframe::egui::epaint::Shape;
+
+        fn shape_text(shape: &Shape, out: &mut Vec<String>) {
+            match shape {
+                Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                Shape::Vec(shapes) => {
+                    for child in shapes {
+                        shape_text(child, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let comparison = Comparison {
+            schema: 1,
+            case_id: "case-fixture".into(),
+            added: Vec::new(),
+            not_observed: Vec::new(),
+            not_comparable: vec![
+                Change {
+                    id: "fixture-private-earlier".into(),
+                    before: Some(Severity::Medium),
+                    after: None,
+                },
+                Change {
+                    id: "fixture-private-later-one".into(),
+                    before: None,
+                    after: Some(Severity::Low),
+                },
+                Change {
+                    id: "fixture-private-later-two".into(),
+                    before: None,
+                    after: Some(Severity::Info),
+                },
+            ],
+            severity_changed: Vec::new(),
+            unchanged: 0,
+            indicators_added: 0,
+            indicators_not_observed: 0,
+            indicators_unchanged: 0,
+        };
+        let result = ResultData::Comparison(comparison);
+        let theme = Theme::NetworkStudio;
+        for width in [340.0, 760.0] {
+            let ctx = Context::default();
+            theme.apply(&ctx);
+            let output = ctx.run_ui(input(width, 2000.0), |ui| {
+                show(ui, &result, theme.palette());
+            });
+            let mut labels = Vec::new();
+            for clipped in &output.shapes {
+                shape_text(&clipped.shape, &mut labels);
+            }
+            assert!(labels.iter().any(|label| label == "Not comparable"));
+            assert!(labels.iter().any(|label| label == "3"));
+            let rendered = labels.join("\n");
+            assert!(
+                rendered.contains("Earlier measurement unavailable: 2 later-only observation(s).")
+            );
+            assert!(
+                rendered.contains("Later measurement unavailable: 1 earlier-only observation(s).")
+            );
+            assert!(rendered.contains("opposite snapshot explicitly lacked relevant measurement"));
+            assert!(!rendered.contains("fixture-private-"));
+            output.drop_without_applying_deltas();
         }
     }
 }

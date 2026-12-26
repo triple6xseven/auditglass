@@ -202,9 +202,57 @@ fn parse(input: &str) -> Result<(u16, Fields<'_>), &'static str> {
     Err("Too many header lines.")
 }
 
-/// Review a header-only UTF-8 capture. Both CRLF and LF are accepted.
-/// A final blank line is required, including for exported status-less blocks.
+/// A media type in a Content-Type field must be a concrete type/subtype,
+/// not an empty string, arbitrary words, or a media-range wildcard.
+fn valid_media_type(mime: &str) -> bool {
+    let Some((kind, subtype)) = mime.split_once('/') else {
+        return false;
+    };
+    !kind.is_empty()
+        && !subtype.is_empty()
+        && !kind.contains('*')
+        && !subtype.contains('*')
+        && kind.bytes().all(token)
+        && subtype.bytes().all(token)
+}
+
+/// Review a full header-only UTF-8 capture or a versioned filtered browser
+/// projection. The latter explicitly records uncollected or edited evidence,
+/// so a privacy omission cannot be interpreted as a missing protection.
 pub fn analyze(input: &str) -> Result<Vec<Finding>, &'static str> {
+    // File admission already strips exactly one BOM. Do not silently normalize
+    // another leading marker here; direct API input must be normalized.
+    if input.trim_start().starts_with('{') {
+        let projection = crate::header_projection::parse(input)?;
+        let mut findings = if projection.limited || projection.edited {
+            Vec::new()
+        } else {
+            let mut observed = analyze_full(&projection.header_text)?;
+            observed.retain(|f| {
+                f.id != "doc.csp" && f.id != "doc.framing" && !f.id.starts_with("cookie.")
+            });
+            observed
+        };
+        findings.push(finding(
+            "header.projection-redacted", Severity::Info, "Response evidence intentionally incomplete",
+            "CSP, frame-ancestors and cookie attributes were not collected; these controls are unassessed.",
+        ));
+        if projection.limited || projection.edited {
+            findings.push(finding(
+                "header.projection-limited", Severity::Info, "Filtered response evidence is incomplete or edited",
+                "Allowed header fields may be missing, altered or limited. Header controls are not assessed from this artifact.",
+            ));
+        }
+        findings.sort_by_key(|f| f.id);
+        Ok(findings)
+    } else {
+        analyze_full(input)
+    }
+}
+
+/// Review a full block. Both CRLF and LF are accepted; a final blank line
+/// is required, including for explicitly supplied status-less blocks.
+fn analyze_full(input: &str) -> Result<Vec<Finding>, &'static str> {
     use Severity::*;
     let (status, fields) = parse(input)?;
     let mut out = Vec::new();
@@ -238,7 +286,7 @@ pub fn analyze(input: &str) -> Result<Vec<Finding>, &'static str> {
         .unwrap_or("")
         .trim();
     let has_body = !matches!(status, 204 | 205 | 304);
-    if has_body && (mime.is_empty() || types.next().is_some()) {
+    if has_body && (!valid_media_type(mime) || types.next().is_some()) {
         out.push(finding(
             "doc.type-unknown",
             Info,

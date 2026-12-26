@@ -611,7 +611,13 @@ pub fn parse(input: &str) -> Result<Scan, &'static str> {
         }
     }
     if continuing {
-        return Err("unterminated Dockerfile continuation");
+        // BuildKit processes the accumulated instruction when its scanner
+        // reaches EOF, even if the last physical line has an escape. See
+        // moby/buildkit@7cbc3e4490e7c2af6ec2d98ed549790687fa11fa,
+        // frontend/dockerfile/parser/parser.go:351-382. Apply the same
+        // bounded instruction checks here, rather than silently dropping
+        // the final instruction. This is not a full build validation.
+        review.instruction(logical.trim_end(), start, escape)?;
     }
     review.finish()
 }
@@ -724,6 +730,58 @@ mod tests {
         let inline = parse("FROM scratch\nRUN echo '# USER root'\nUSER 1000\n").unwrap();
         assert!(inline.observations.is_empty());
         assert!(parse("FROM scratch # not a comment\nUSER 1000\n").is_err());
+    }
+
+    #[test]
+    fn eof_continuation_is_finalized_with_the_same_instruction_checks() {
+        for (prefix, tail, escape) in [
+            ("FROM alpine\n", "RUN true ", "\\"),
+            ("FROM scratch\nUSER 1000\n", "USER root ", "\\"),
+            ("# escape=`\nFROM scratch\n", "USER 0 ", "`"),
+            (
+                "FROM scratch\nADD \\\n  ",
+                "http://example.invalid/x /file ",
+                "\\",
+            ),
+        ] {
+            let normal = parse(&format!("{prefix}{tail}\n")).unwrap();
+            for ending in ["", "\n", " \t\r\n", "\n# trailing comment\n\n"] {
+                assert_eq!(
+                    parse(&format!("{prefix}{tail}{escape}{ending}")).unwrap(),
+                    normal
+                );
+            }
+        }
+        assert_eq!(
+            ids(&parse("FROM scratch\nUSER 1000\nUSER root \\\n").unwrap()),
+            [("dockerfile.root-user", 3)]
+        );
+        for malformed in [
+            "\\\n",
+            "FROM scratch\n\\",
+            "FROM scratch\nUSER \\\n",
+            "FROM scratch\nRUN <<EOF \\\n",
+            "FROM scratch\nADD [\"x\", 3] \\\n",
+        ] {
+            assert!(parse(malformed).is_err());
+        }
+        assert!(
+            parse(&format!(
+                "FROM scratch\nRUN {} \\",
+                "x".repeat(MAX_INSTRUCTION_BYTES)
+            ))
+            .is_err()
+        );
+        let boundary = format!(
+            "FROM scratch\n{}USER 1000 \\",
+            "RUN true\n".repeat(MAX_RECORDS - 2)
+        );
+        assert_eq!(parse(&boundary).unwrap().inspected, MAX_RECORDS);
+        let over_limit = format!(
+            "FROM scratch\n{}USER 1000 \\",
+            "RUN true\n".repeat(MAX_RECORDS - 1)
+        );
+        assert!(parse(&over_limit).is_err());
     }
 
     #[test]

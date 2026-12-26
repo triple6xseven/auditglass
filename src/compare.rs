@@ -2,7 +2,9 @@
 //!
 //! Absence in a later snapshot is not proof of remediation; the later
 //! evidence might be incomplete, changed, or taken under different conditions.
-//! Findings retain only IDs and severities, and IOC changes are counts only.
+//! Explicit response-header coverage markers further identify one-sided
+//! observations that cannot be compared. Findings retain only IDs and
+//! severities, and IOC changes are counts only.
 
 use crate::{Severity, snapshot::Snapshot};
 use serde::Serialize;
@@ -20,6 +22,9 @@ pub struct Comparison {
     pub case_id: String,
     pub added: Vec<Change>,
     pub not_observed: Vec<Change>,
+    /// A one-sided observation whose other snapshot explicitly lacks relevant coverage.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_comparable: Vec<Change>,
     pub severity_changed: Vec<Change>,
     pub unchanged: usize,
     pub indicators_added: usize,
@@ -27,8 +32,79 @@ pub struct Comparison {
     pub indicators_unchanged: usize,
 }
 
+const REDACTED: &str = "header.projection-redacted";
+const LIMITED: &str = "header.projection-limited";
+const TYPE_UNKNOWN: &str = "doc.type-unknown";
+const COOKIE_UNPARSED: &str = "cookie.unparsed";
+
+/// Coverage concerns are explicit observations, not guessed from an absent
+/// artifact, a case label, or a gap in finding IDs. Presence of any marker
+/// is enough to conservatively limit comparisons regardless of its severity.
+#[derive(Clone, Copy)]
+struct HeaderCoverage {
+    redacted: bool,
+    limited: bool,
+    document_type_unknown: bool,
+    cookie_unparsed: bool,
+}
+
+impl HeaderCoverage {
+    fn from_snapshot(snapshot: &Snapshot) -> Self {
+        let findings = &snapshot.findings;
+        Self {
+            redacted: findings.contains_key(REDACTED),
+            limited: findings.contains_key(LIMITED),
+            document_type_unknown: findings.contains_key(TYPE_UNKNOWN),
+            cookie_unparsed: findings.contains_key(COOKIE_UNPARSED),
+        }
+    }
+
+    fn excludes(self, id: &str) -> bool {
+        // Never hide the markers themselves. They convey changes in evidence
+        // coverage, even when one side's normal header analysis was limited.
+        if matches!(id, REDACTED | LIMITED | TYPE_UNKNOWN | COOKIE_UNPARSED) {
+            return false;
+        }
+        let cookie = id.starts_with("cookie.");
+        let document_embedding = matches!(id, "doc.csp" | "doc.framing");
+
+        (self.limited
+            && (cookie
+                || id.starts_with("hsts.")
+                || id.starts_with("mime.")
+                || id.starts_with("doc.")))
+            || (self.redacted && (cookie || document_embedding))
+            || (self.document_type_unknown
+                && (document_embedding || id.starts_with("doc.referrer")))
+            || (self.cookie_unparsed && cookie)
+    }
+}
+
+impl Comparison {
+    fn one_sided(
+        &mut self,
+        id: &str,
+        before: Option<Severity>,
+        after: Option<Severity>,
+        opposite_coverage: HeaderCoverage,
+    ) {
+        let change = Change {
+            id: id.to_owned(),
+            before,
+            after,
+        };
+        if opposite_coverage.excludes(id) {
+            self.not_comparable.push(change);
+        } else if before.is_some() {
+            self.not_observed.push(change);
+        } else {
+            self.added.push(change);
+        }
+    }
+}
+
 /// Compare observations under the same opaque case label. Each findings
-/// category is sorted by ID. There is no assessment of overall risk, exploit
+/// category is sorted by ID. A comparison does not imply risk, exploit
 /// status, cause, or whether the underlying system actually changed.
 pub fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison, &'static str> {
     if before.case_id != after.case_id {
@@ -43,12 +119,16 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison, &'stat
         case_id: before.case_id.clone(),
         added: Vec::new(),
         not_observed: Vec::new(),
+        not_comparable: Vec::new(),
         severity_changed: Vec::new(),
         unchanged: 0,
         indicators_added: after.indicators.len() - indicators_unchanged,
         indicators_not_observed: before.indicators.len() - indicators_unchanged,
         indicators_unchanged,
     };
+
+    let before_coverage = HeaderCoverage::from_snapshot(before);
+    let after_coverage = HeaderCoverage::from_snapshot(after);
 
     // Merge the already ordered finding maps in one pass. No sorting,
     // secondary index, or ID allocation is needed for unchanged observations.
@@ -72,27 +152,15 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison, &'stat
                 c = current.next();
             }
             (Some((pid, ps)), Some((cid, _))) if pid < cid => {
-                result.not_observed.push(Change {
-                    id: pid.clone(),
-                    before: Some(*ps),
-                    after: None,
-                });
+                result.one_sided(pid, Some(*ps), None, after_coverage);
                 p = previous.next();
             }
             (_, Some((cid, cs))) => {
-                result.added.push(Change {
-                    id: cid.clone(),
-                    before: None,
-                    after: Some(*cs),
-                });
+                result.one_sided(cid, None, Some(*cs), before_coverage);
                 c = current.next();
             }
             (Some((pid, ps)), None) => {
-                result.not_observed.push(Change {
-                    id: pid.clone(),
-                    before: Some(*ps),
-                    after: None,
-                });
+                result.one_sided(pid, Some(*ps), None, after_coverage);
                 p = previous.next();
             }
             (None, None) => break,
@@ -164,6 +232,7 @@ mod tests {
             [change("k", Some(Medium), Some(Low))]
         );
         assert_eq!(report.unchanged, 1);
+        assert!(report.not_comparable.is_empty());
         assert_eq!(report.indicators_added, 1);
         assert_eq!(report.indicators_not_observed, 1);
         assert_eq!(report.indicators_unchanged, 1);
@@ -184,6 +253,7 @@ mod tests {
         assert_eq!(forward.added, swap(&reverse.not_observed));
         assert_eq!(forward.not_observed, swap(&reverse.added));
         assert_eq!(forward.severity_changed, swap(&reverse.severity_changed));
+        assert_eq!(forward.not_comparable, swap(&reverse.not_comparable));
         assert_eq!(forward.unchanged, reverse.unchanged);
         assert_eq!(forward.indicators_added, reverse.indicators_not_observed);
         assert_eq!(forward.indicators_not_observed, reverse.indicators_added);
@@ -255,6 +325,261 @@ mod tests {
         for excluded in ["PRIVATE", "different", "example.invalid", "test.invalid"] {
             assert!(!json.contains(excluded));
         }
+    }
+
+    #[test]
+    fn redacted_projection_suppresses_only_uncollected_document_and_cookie_claims() {
+        let full = snapshot(
+            "A",
+            &[
+                ("doc.csp", Low),
+                ("doc.framing", Low),
+                ("doc.referrer-default", Info),
+                ("cookie.secure", Medium),
+                ("cookie.httponly", Medium),
+                ("cookie.samesite", Low),
+                ("cookie.none-insecure", Medium),
+                (COOKIE_UNPARSED, Info),
+                ("hsts.absent", Info),
+                ("mime.nosniff", Low),
+                ("browser.example", Info),
+            ],
+            &["domain:example.invalid"],
+        );
+        let projected = snapshot("A", &[(REDACTED, Info)], &["domain:other.invalid"]);
+        let forward = compare(&full, &projected).unwrap();
+        assert_eq!(forward.added, [change(REDACTED, None, Some(Info))]);
+        assert_eq!(
+            forward.not_comparable,
+            [
+                change("cookie.httponly", Some(Medium), None),
+                change("cookie.none-insecure", Some(Medium), None),
+                change("cookie.samesite", Some(Low), None),
+                change("cookie.secure", Some(Medium), None),
+                change("doc.csp", Some(Low), None),
+                change("doc.framing", Some(Low), None),
+            ]
+        );
+        assert_eq!(
+            forward.not_observed,
+            [
+                change("browser.example", Some(Info), None),
+                change(COOKIE_UNPARSED, Some(Info), None),
+                change("doc.referrer-default", Some(Info), None),
+                change("hsts.absent", Some(Info), None),
+                change("mime.nosniff", Some(Low), None),
+            ]
+        );
+        let reverse = compare(&projected, &full).unwrap();
+        let swap = |changes: &[Change]| {
+            changes
+                .iter()
+                .map(|c| change(&c.id, c.after, c.before))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reverse.not_comparable, swap(&forward.not_comparable));
+        assert_eq!(reverse.added, swap(&forward.not_observed));
+        assert_eq!(reverse.not_observed, swap(&forward.added));
+        assert_eq!(forward.indicators_added, 1);
+        assert_eq!(forward.indicators_not_observed, 1);
+        let serialized = serde_json::to_value(&forward).unwrap();
+        assert_eq!(serialized["not_comparable"].as_array().unwrap().len(), 6);
+        assert!(!serialized.to_string().contains("example.invalid"));
+    }
+
+    #[test]
+    fn limited_projection_masks_all_normal_header_rules_but_not_coverage_markers() {
+        let full = snapshot(
+            "A",
+            &[
+                ("hsts.age", Low),
+                ("hsts.absent", Info),
+                ("hsts.multiple", Low),
+                ("mime.nosniff", Low),
+                ("doc.csp", Low),
+                ("doc.framing", Low),
+                ("doc.referrer-default", Info),
+                ("doc.referrer-wide", Low),
+                ("cookie.secure", Medium),
+                (COOKIE_UNPARSED, Info),
+                (TYPE_UNKNOWN, Info),
+                ("advisory.exact-match", High),
+            ],
+            &[],
+        );
+        let limited = snapshot("A", &[(LIMITED, Info), (REDACTED, Info)], &[]);
+        let forward = compare(&full, &limited).unwrap();
+        let backwards = compare(&limited, &full).unwrap();
+        assert_eq!(forward.not_comparable.len(), 9);
+        let ids = |changes: &[Change]| changes.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&forward.not_comparable), ids(&backwards.not_comparable));
+        assert!(
+            forward
+                .not_comparable
+                .iter()
+                .all(|c| c.before.is_some() && c.after.is_none())
+        );
+        assert!(
+            backwards
+                .not_comparable
+                .iter()
+                .all(|c| c.before.is_none() && c.after.is_some())
+        );
+        assert_eq!(
+            ids(&forward.not_observed),
+            ["advisory.exact-match", COOKIE_UNPARSED, TYPE_UNKNOWN]
+        );
+        assert_eq!(ids(&backwards.added), ids(&forward.not_observed));
+        assert_eq!(ids(&forward.added), [LIMITED, REDACTED]);
+        assert_eq!(ids(&backwards.not_observed), [LIMITED, REDACTED]);
+    }
+
+    #[test]
+    fn partial_document_and_cookie_coverage_are_independent() {
+        let complete = snapshot(
+            "A",
+            &[
+                ("cookie.httponly", Medium),
+                ("cookie.secure", Medium),
+                ("doc.csp", Low),
+                ("doc.framing", Low),
+                ("doc.referrer-default", Info),
+                ("doc.referrer-wide", Low),
+                ("hsts.age", Low),
+                ("mime.nosniff", Low),
+            ],
+            &[],
+        );
+        for (marker, expected_masked, expected_remaining) in
+            [(TYPE_UNKNOWN, 4, 4), (COOKIE_UNPARSED, 2, 6)]
+        {
+            let partial = snapshot("A", &[(marker, Info)], &[]);
+            let forward = compare(&complete, &partial).unwrap();
+            let reverse = compare(&partial, &complete).unwrap();
+            assert_eq!(forward.not_comparable.len(), expected_masked);
+            assert_eq!(reverse.not_comparable.len(), expected_masked);
+            assert_eq!(forward.not_observed.len(), expected_remaining);
+            assert_eq!(reverse.added.len(), expected_remaining);
+            assert_eq!(forward.added, [change(marker, None, Some(Info))]);
+            assert_eq!(reverse.not_observed, [change(marker, Some(Info), None)]);
+            for c in forward.not_comparable {
+                match marker {
+                    TYPE_UNKNOWN => assert!(c.id.starts_with("doc.")),
+                    COOKIE_UNPARSED => assert!(c.id.starts_with("cookie.")),
+                    _ => unreachable!(),
+                }
+            }
+        }
+        let both = snapshot("A", &[(TYPE_UNKNOWN, Info), (COOKIE_UNPARSED, Info)], &[]);
+        let result = compare(&complete, &both).unwrap();
+        assert_eq!(result.not_comparable.len(), 6);
+        assert_eq!(result.not_observed.len(), 2);
+    }
+
+    #[test]
+    fn mixed_direction_incomparable_changes_are_sorted_and_use_opposite_side_coverage() {
+        let before = snapshot(
+            "A",
+            &[
+                (TYPE_UNKNOWN, Info),
+                ("cookie.secure", Medium),
+                ("hsts.age", Low),
+            ],
+            &[],
+        );
+        let after = snapshot(
+            "A",
+            &[
+                (COOKIE_UNPARSED, Info),
+                ("doc.csp", Low),
+                ("doc.framing", Low),
+                ("mime.nosniff", Low),
+            ],
+            &[],
+        );
+        let forward = compare(&before, &after).unwrap();
+        assert_eq!(
+            forward.not_comparable,
+            [
+                change("cookie.secure", Some(Medium), None),
+                change("doc.csp", None, Some(Low)),
+                change("doc.framing", None, Some(Low)),
+            ]
+        );
+        assert_eq!(
+            forward.added,
+            [
+                change(COOKIE_UNPARSED, None, Some(Info)),
+                change("mime.nosniff", None, Some(Low)),
+            ]
+        );
+        assert_eq!(
+            forward.not_observed,
+            [
+                change(TYPE_UNKNOWN, Some(Info), None),
+                change("hsts.age", Some(Low), None),
+            ]
+        );
+        let reverse = compare(&after, &before).unwrap();
+        assert_eq!(
+            reverse.not_comparable,
+            [
+                change("cookie.secure", None, Some(Medium)),
+                change("doc.csp", Some(Low), None),
+                change("doc.framing", Some(Low), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn coverage_markers_do_not_reclassify_two_sided_observations() {
+        let before = snapshot(
+            "A",
+            &[
+                ("doc.csp", Low),
+                ("cookie.secure", Medium),
+                ("hsts.age", Low),
+                (TYPE_UNKNOWN, Info),
+                (REDACTED, Info),
+            ],
+            &[],
+        );
+        let after = snapshot(
+            "A",
+            &[
+                ("doc.csp", High),
+                ("cookie.secure", Medium),
+                ("hsts.age", Info),
+                (TYPE_UNKNOWN, Info),
+                (REDACTED, Info),
+                (LIMITED, Info),
+            ],
+            &[],
+        );
+        let compared = compare(&before, &after).unwrap();
+        assert_eq!(compared.unchanged, 3);
+        assert_eq!(
+            compared.severity_changed,
+            [
+                change("doc.csp", Some(Low), Some(High)),
+                change("hsts.age", Some(Low), Some(Info)),
+            ]
+        );
+        assert_eq!(compared.added, [change(LIMITED, None, Some(Info))]);
+        assert!(compared.not_observed.is_empty());
+        assert!(compared.not_comparable.is_empty());
+    }
+
+    #[test]
+    fn no_explicit_coverage_limitation_preserves_legacy_json_bytes() {
+        let before = snapshot("A", &[("cookie.secure", Medium)], &[]);
+        let after = snapshot("A", &[("doc.csp", Low)], &[]);
+        let compared = compare(&before, &after).unwrap();
+        assert!(compared.not_comparable.is_empty());
+        assert_eq!(
+            serde_json::to_string(&compared).unwrap(),
+            r#"{"schema":1,"case_id":"A","added":[{"id":"doc.csp","before":null,"after":"low"}],"not_observed":[{"id":"cookie.secure","before":"medium","after":null}],"severity_changed":[],"unchanged":0,"indicators_added":0,"indicators_not_observed":0,"indicators_unchanged":0}"#
+        );
     }
 
     #[test]

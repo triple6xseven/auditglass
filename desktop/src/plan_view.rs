@@ -51,8 +51,8 @@ const INPUTS: &[InputSpec] = &[
         kind: InputKind::Headers,
         id: "headers",
         title: "HTTP response headers",
-        description: "Local text; policy and configuration observations.",
-        extensions: &["txt", "http"],
+        description: "Full header text or filtered JSON; coverage-aware review.",
+        extensions: &["txt", "http", "json"],
     },
     InputSpec {
         kind: InputKind::Browser,

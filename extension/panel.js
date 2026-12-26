@@ -150,11 +150,78 @@ export function exportHeaderText(input) {
     const canonical = CANONICAL.get(name);
     if (!canonical) return null;
     const value = normalizedValue(name, line.slice(split + 1).replace(/^ +/, ""));
-    if (value === null) return null;
+    if (value === null || value.length > MAX_FIELD_CHARS) return null;
     out.push(canonical + ": " + value);
   }
   const output = out.join("\n") + "\n\n";
   return output.length <= MAX_TEXT ? output : null;
+}
+
+// A selected ledger record contains only plain, canonical data fields. Refuse
+// a foreign object instead of invoking a getter or re-reading a HAR record.
+function dataValue(object, key) {
+  if (object === null || typeof object !== "object") return undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(object, key);
+  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+
+/**
+ * Make a typed, deliberately incomplete header projection. The original
+ * capture limits are preserved, and comparison is against normalized editor
+ * text (including status and field order), not superficial formatting.
+ * The JSON contains no HAR entry, request metadata, URLs or omitted values.
+ */
+export function headerProjection(record, input) {
+  const editedText = exportHeaderText(input);
+  if (editedText === null) return null;
+  try {
+    const status = dataValue(record, "status");
+    const limited = dataValue(record, "limited");
+    const originalFields = dataValue(record, "fields");
+    const originalCount = dataValue(originalFields, "length");
+    if (
+      !Number.isInteger(status) || status < 200 || status > 599 ||
+      typeof limited !== "boolean" ||
+      !Array.isArray(originalFields) || !Number.isInteger(originalCount) ||
+      originalCount < 0 || originalCount > MAX_KEPT_FIELDS
+    ) return null;
+
+    const originalLines = ["HTTP/1.1 " + status];
+    for (let i = 0; i < originalCount; i += 1) {
+      const field = dataValue(originalFields, String(i));
+      const fieldName = dataValue(field, "name");
+      const name = headerName(fieldName);
+      const canonical = CANONICAL.get(name);
+      // Check the allowlist before accessing even a plain value's descriptor.
+      if (!canonical || fieldName !== canonical) return null;
+      const value = dataValue(field, "value");
+      if (
+        typeof value !== "string" ||
+        normalizedValue(name, value) !== value
+      ) return null;
+      originalLines.push(canonical + ": " + value);
+    }
+    const originalText = originalLines.join("\n") + "\n\n";
+    if (originalText.length > MAX_TEXT) return null;
+
+    // exportHeaderText produced canonical ASCII header names and values;
+    // split only that validated representation, never the source editor text.
+    const lines = editedText.slice(0, -2).split("\n");
+    const fields = lines.slice(1).map((line) => {
+      const separator = line.indexOf(": ");
+      return { name: line.slice(0, separator), value: line.slice(separator + 2) };
+    });
+    return JSON.stringify({
+      schema: 1,
+      kind: "auditglass-header-projection",
+      status: Number(lines[0].slice("HTTP/1.1 ".length)),
+      limited,
+      edited: editedText !== originalText,
+      fields,
+    });
+  } catch {
+    return null;
+  }
 }
 
 export function filteredLedger(entries, statusFilter, methodFilter, durationFilter) {
@@ -344,23 +411,24 @@ function initialize() {
   });
   download.addEventListener("click", (event) => {
     if (!event.isTrusted || selected === null) return;
-    const text = exportHeaderText(editor.value);
-    if (text === null) {
+    const record = entries.find((candidate) => candidate.id === selected);
+    const projection = record ? headerProjection(record, editor.value) : null;
+    if (projection === null) {
       message(editorStatus, "Only approved header fields and recognized values may be exported.", "error");
       return;
     }
     let url = null;
     try {
-      url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+      url = URL.createObjectURL(new Blob([projection], { type: "application/json" }));
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "auditglass-filtered-headers.txt";
+      anchor.download = "auditglass-filtered-headers.json";
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
-      message(editorStatus, "Local download requested. This file is incomplete evidence.", "ready");
+      message(editorStatus, "Local projection download requested. Omitted fields remain unknown.", "ready");
     } catch {
-      message(editorStatus, "Could not export the local snippet.", "error");
+      message(editorStatus, "Could not export the local projection.", "error");
     } finally {
       if (url !== null) setTimeout(() => URL.revokeObjectURL(url), 1000);
     }

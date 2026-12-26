@@ -96,6 +96,16 @@ pub const RULES: &[RuleDescriptor] = &[
         "response-headers",
         "Document media type unknown"
     ),
+    rule!(
+        "header.projection-limited",
+        "response-headers",
+        "Filtered or edited evidence; header controls not assessed"
+    ),
+    rule!(
+        "header.projection-redacted",
+        "response-headers",
+        "CSP, framing and cookie evidence not collected"
+    ),
     rule!("hsts.absent", "response-headers", "HSTS not observed"),
     rule!(
         "hsts.age",

@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.8.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.9.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -73,7 +73,7 @@ The SQL harness creates a real ephemeral loopback HTTP service with a read-only 
 
 From Chrome's Extensions page enable Developer mode, choose Load unpacked and select the repository's `extension` directory (or unzip the CI extension artifact first). Open the popup on your authorized active HTTP(S) tab and explicitly analyze; export JSON and import it as Browser inventory in AuditGlass. The popup uses only activeTab and scripting. It never requests cookies/history/host permissions, and unknown cookie observations are explicit `null`. Counts describe top-frame direct DOM references only, not loads, CSS, srcset or nested frames.
 
-Open Chrome DevTools (F12) and choose **AuditGlass** for the separate bounded Network Studio panel. Explicitly Start/Stop completed-response observations, filter the last 32 records, select an entry and edit/export allowlisted response header text. CSP, cookie and other sensitive values are intentionally omitted from the DevTools subset; omitted evidence must not be interpreted as measured absence. No URL/body capture, request replay, response mutation or automatic collection. No Native Messaging registration is implemented yet; transport is an explicit local export/import.
+Open Chrome DevTools (F12) and choose **AuditGlass** for the separate bounded Network Studio panel. Explicitly Start/Stop completed-response observations, filter the last 32 records, select an entry and edit the allowlisted response-header preview, then export a versioned coverage-aware JSON artifact. CSP, cookie and other sensitive values are intentionally omitted; the offline analyzer explicitly leaves those controls unassessed. Limited or edited evidence does not assert header absence. No URL/body capture, request replay, response mutation or automatic collection. No Native Messaging registration is implemented yet; transport is an explicit local export/import.
 
 ## Real local acceptance
 
@@ -82,7 +82,7 @@ Open Chrome DevTools (F12) and choose **AuditGlass** for the separate bounded Ne
 ## Implemented
 
 - A pure, reusable library and thin CLI; deterministic versioned report schema.
-- HTTP response security-configuration review: CSP, HSTS, content sniffing, framing, referrer policy and aggregate cookie flag observations. Give exactly one header block ending with a blank line, not a body, a HAR, or a redirect sequence. Cookie names and values are not copied into results.
+- HTTP response security-configuration review: CSP, HSTS, content sniffing, framing, referrer policy and aggregate cookie flag observations. Give exactly one complete header block ending with a blank line, or the coverage-aware DevTools JSON projection; not a body, a HAR, or a redirect sequence. Cookie names and values are not copied into results.
 - Manually supplied, anonymized browser security counters: secure context, mixed content, insecure form destinations, third-party scripts and cookie use. No browser profile access or extension installation.
 - Offline normalization and deduplication of explicitly supplied IP addresses, ASCII domain names and SHA-256 indicators; no reputation verdicts and no parsing of arbitrary logs.
 - JSON, standalone inert HTML, Markdown and CSV reports. CSV neutralizes spreadsheet formulas; HTML escapes content and has a restrictive CSP. Outputs intentionally omit raw header fields.
@@ -252,3 +252,28 @@ as unknown, not as passing. No raw names, secrets, URLs or commands are
 exported. The tool does not determine actual exploitability or replace
 advisory matching. Input is bounded to 4 MiB; review limits reject excessive
 records instead of silently truncating results.
+
+## Evidence coverage and training-app validation (v0.9)
+
+The Chrome panel now exports `auditglass-filtered-headers.json` instead of a
+filtered plaintext block. It records source status, bounded normalized fields,
+and whether fields were limited or the preview was edited. Import with
+`auditglass audit --case CASE --headers auditglass-filtered-headers.json` or
+the Web Audit Plan. CSP, framing and cookie values are never collected.
+The core reports explicitly unassessed controls and does not infer a missing
+security control from omitted data. Edited/limited projections are not treated
+as complete observations. Raw header-only capture remains supported; do not
+treat old DevTools filtered plaintext exports as full captures.
+
+Comparison marks a one-sided observation **not comparable** when the other
+snapshot explicitly lacked the relevant coverage. Invalid media types
+also cause document-specific coverage to be unknown, rather than a false
+clean result. An absent observation does not establish remediation.
+
+The official DVWA Dockerfile at commit
+`5c41a21910ff71d9aabfa356193c2fb9af035661` exposed a parser compatibility gap:
+a final escaped line continuation. Handling now matches the documented
+BuildKit parser behavior at that boundary, without executing a build or
+asserting runtime configuration.
+
+See [local training-application validation](docs/LAB_VALIDATION.md) for the actual Juice Shop, WebGoat and DVWA evidence checks and corrected coverage counterexamples.
