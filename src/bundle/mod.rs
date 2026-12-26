@@ -143,7 +143,7 @@ fn digest(value: &Value) -> Result<String, &'static str> {
     serde_json::to_writer(&mut writer, value).map_err(|_| "cannot encode normalized result")?;
     Ok(format!("{:x}", writer.0.finalize()))
 }
-fn valid_digest(s: &str) -> bool {
+pub(crate) fn valid_digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
@@ -154,7 +154,7 @@ pub(crate) fn route_allowed(route: &str) -> bool {
     scope::export_route_allowed(route)
 }
 
-fn validate_slot(slot: &Slot, map: Option<&MapSnapshot>) -> Result<(), &'static str> {
+pub(crate) fn validate_slot(slot: &Slot, map: Option<&MapSnapshot>) -> Result<(), &'static str> {
     scope::validate_case_id(&slot.id)?;
     if !valid_digest(&slot.result_sha256) {
         return Err("invalid normalized result digest");
@@ -179,10 +179,7 @@ pub(crate) fn validate(bundle: &Bundle) -> Result<(), &'static str> {
         return Err("select one to 32 slots or a map");
     }
     if let Some(map) = &bundle.map {
-        if !valid_digest(&map.result_sha256) {
-            return Err("invalid map digest");
-        }
-        map_summary::validate_summary(&map.summary)?;
+        validate_map(map)?;
     }
     let mut previous: Option<&str> = None;
     for slot in &bundle.slots {
@@ -193,6 +190,41 @@ pub(crate) fn validate(bundle: &Bundle) -> Result<(), &'static str> {
         previous = Some(&slot.id);
     }
     Ok(())
+}
+
+pub(crate) fn validate_map(map: &MapSnapshot) -> Result<(), &'static str> {
+    if !valid_digest(&map.result_sha256) {
+        return Err("invalid map digest");
+    }
+    map_summary::validate_summary(&map.summary)
+}
+
+pub(crate) fn load_map(path: &Path) -> Result<MapSnapshot, &'static str> {
+    let v = read_value(path)?;
+    let summary = map_summary::parse(&v)?;
+    Ok(MapSnapshot {
+        result_sha256: digest(&v)?,
+        summary,
+    })
+}
+
+pub(crate) fn slot_from_value(
+    id: String,
+    kind: Kind,
+    route: Option<String>,
+    v: &Value,
+) -> Result<Slot, &'static str> {
+    let summary = match kind {
+        Kind::Source => source_summary::parse(v)?,
+        Kind::Config => config_summary::parse(v)?,
+    };
+    Ok(Slot {
+        id,
+        kind,
+        route,
+        result_sha256: digest(v)?,
+        summary,
+    })
 }
 
 pub fn build_paths(case_id: &str, paths: &BundlePaths) -> Result<Bundle, &'static str> {
@@ -210,18 +242,7 @@ pub fn build_paths(case_id: &str, paths: &BundlePaths) -> Result<Bundle, &'stati
             return Err("invalid associated route");
         }
     }
-    let map = paths
-        .map
-        .as_ref()
-        .map(|p| {
-            let v = read_value(p)?;
-            let summary = map_summary::parse(&v)?;
-            Ok::<MapSnapshot, &'static str>(MapSnapshot {
-                result_sha256: digest(&v)?,
-                summary,
-            })
-        })
-        .transpose()?;
+    let map = paths.map.as_deref().map(load_map).transpose()?;
     for spec in &paths.slots {
         if let Some(route) = &spec.route
             && !map
@@ -234,17 +255,12 @@ pub fn build_paths(case_id: &str, paths: &BundlePaths) -> Result<Bundle, &'stati
     let mut slots = Vec::with_capacity(paths.slots.len());
     for spec in &paths.slots {
         let v = read_value(&spec.file)?;
-        let summary = match spec.kind {
-            Kind::Source => source_summary::parse(&v)?,
-            Kind::Config => config_summary::parse(&v)?,
-        };
-        slots.push(Slot {
-            id: spec.id.clone(),
-            kind: spec.kind,
-            route: spec.route.clone(),
-            result_sha256: digest(&v)?,
-            summary,
-        });
+        slots.push(slot_from_value(
+            spec.id.clone(),
+            spec.kind,
+            spec.route.clone(),
+            &v,
+        )?);
     }
     slots.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     let bundle = Bundle {

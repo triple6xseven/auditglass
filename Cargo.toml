@@ -1,6 +1,6 @@
 [package]
 name = "auditglass"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -22,3 +22,6 @@ csv = "1.4.0"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[build-dependencies]
+sha2 = "0.10"

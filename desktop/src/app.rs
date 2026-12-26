@@ -12,6 +12,7 @@ use crate::{
     model::{self, Job, OutputFormat, ResultData},
     network_view::{self, NetworkState},
     plan_view::{self, PlanState},
+    review_run_view::{self, ReviewRunState},
     review_view::{self, ReviewState},
     site_map_view::{self, MapState},
     source_view::{self, SourceState},
@@ -40,6 +41,7 @@ enum Screen {
     Crawl,
     Map,
     Bundle,
+    ReviewRun,
 }
 impl Screen {
     fn title(self) -> &'static str {
@@ -60,6 +62,7 @@ impl Screen {
             Self::Crawl => "Site Inventory",
             Self::Map => "Offline Site Map",
             Self::Bundle => "Application Evidence",
+            Self::ReviewRun => "Repeat Review",
         }
     }
     fn description(self) -> &'static str {
@@ -90,6 +93,7 @@ impl Screen {
             Self::Bundle => {
                 "Associate normalized site, source and configuration reports with a case."
             }
+            Self::ReviewRun => "Reuse unchanged explicitly selected local review inputs.",
         }
     }
 }
@@ -112,6 +116,7 @@ pub struct Workbench {
     crawl: CrawlState,
     site_map: MapState,
     bundle: BundleState,
+    review_run: ReviewRunState,
     forms: Forms,
     result: Option<Arc<ResultData>>,
     pending: Option<Pending>,
@@ -142,6 +147,7 @@ impl Workbench {
             crawl: CrawlState::default(),
             site_map: MapState::default(),
             bundle: BundleState::default(),
+            review_run: ReviewRunState::default(),
             forms: Forms::default(),
             result: None,
             pending: None,
@@ -305,7 +311,7 @@ impl Workbench {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new("0.14.0  /  RUST NATIVE").monospace().small().color(p.accent2));
+                    ui.label(RichText::new("0.15.0  /  RUST NATIVE").monospace().small().color(p.accent2));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
@@ -321,7 +327,7 @@ impl Workbench {
                     egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
                     ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
                     ui.add_space(8.0);
-                    for screen in [Screen::Plan,Screen::Verification,Screen::Crawl,Screen::Map,Screen::Bundle,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
+                    for screen in [Screen::Plan,Screen::Verification,Screen::Crawl,Screen::Map,Screen::Bundle,Screen::ReviewRun,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
                         ui.add_space(1.0);
                         if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
                             if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
@@ -407,6 +413,7 @@ impl Workbench {
                                     Screen::Crawl=>crawler_view::show(ui,&mut self.crawl,p),
                                     Screen::Map=>site_map_view::show(ui,&mut self.site_map,p),
                                     Screen::Bundle=>bundle_view::show(ui,&mut self.bundle,p),
+                                    Screen::ReviewRun=>review_run_view::show(ui,&mut self.review_run,p),
                                     Screen::Catalog=>{
                                         ui.label(RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS").strong().color(p.accent2));
                                         ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text("Filter by rule, source or observation").char_limit(128));
@@ -441,6 +448,7 @@ impl eframe::App for Workbench {
         self.crawl.poll();
         self.site_map.poll();
         self.bundle.poll();
+        self.review_run.poll();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

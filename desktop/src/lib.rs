@@ -18,6 +18,7 @@ pub mod model;
 pub mod network_view;
 pub mod plan_results;
 pub mod plan_view;
+pub mod review_run_view;
 pub mod review_view;
 pub mod site_map;
 pub mod site_map_view;

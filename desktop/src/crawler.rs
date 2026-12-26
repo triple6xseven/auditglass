@@ -151,7 +151,7 @@ pub fn run(options: &Options, cancel: &AtomicBool) -> Result<Report, &'static st
             .max_response_header_size(64 * 1024)
             .max_idle_connections(0)
             .max_idle_connections_per_host(0)
-            .user_agent("AuditGlass-Crawl/0.14 (local development inventory)")
+            .user_agent("AuditGlass-Crawl/0.15 (local development inventory)")
             .accept_encoding("")
             .build(),
     );

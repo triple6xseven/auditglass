@@ -307,3 +307,16 @@ not retained in the summary. A summary-only bundle cannot recompute or
 authenticate the original result digest without its input. In the source
 summary, unknown is the subset of unresolved-query candidates, not a count
 of unexamined runtime calls. It does not imply full coverage when zero.
+
+## ADR — Explicit incremental review (v0.15)
+
+Review runs add an operator-selected reusable cache keyed by full input bytes,
+case and slot identity, format, route, exact engine release version and compile-time hash of relevant analyzer sources and dependency locks. Same-version analyzer changes invalidate reuse.
+The input is read once per invocation; cache hits do not invoke the grammar
+or configuration analyzer. Result summaries and normalized result hashes
+use the same bundle admission functions. Raw input fingerprints stay in the
+local run artifact; an exported bundle omits them. Cached reports are
+untrusted local evidence, structurally validated but not independently
+re-executed or authenticated. Failed slots cannot be silently omitted from
+the successful bundle conversion. No background cache, discovery, network,
+credential or execution capability is introduced.

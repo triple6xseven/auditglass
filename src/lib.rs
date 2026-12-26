@@ -21,6 +21,7 @@ pub mod plan;
 pub mod plan_io;
 pub mod receipt;
 pub mod report;
+pub mod review_run;
 pub mod scope;
 pub mod snapshot;
 pub mod source_review;

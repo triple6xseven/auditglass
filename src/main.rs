@@ -6,7 +6,7 @@ use auditglass::{
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
-    receipt, report, scope, snapshot, source_review, sql_review,
+    receipt, report, review_run, scope, snapshot, source_review, sql_review,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.14 — local defensive web evidence analysis\n",
+    "AuditGlass 0.15 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -31,6 +31,8 @@ const HELP: &str = concat!(
     "  auditglass case-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass bundle-build --case CASE [--map FILE] [--slot ID source|config ROUTE|- FILE]... [--output FILE]\n",
     "  auditglass bundle-compare --before FILE --after FILE [--output FILE]\n",
+    "  auditglass review-run --case CASE [--map FILE] [--reuse RUN] --input ID source|config FORMAT ROUTE|- FILE ... [--output FILE]\n",
+    "  auditglass review-bundle --run FILE [--output FILE]\n",
     "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
@@ -67,23 +69,43 @@ fn required_file(options: &mut Opts, key: &str) -> Result<PathBuf, &'static str>
     take_path(options, key).ok_or("missing required file option")
 }
 
-// Slot options have four values and can repeat, unlike the singleton options
-// accepted by the rest of the CLI. Keep path arguments in their OS-native
-// representation, distinguish a missing value from another option, and
-// validate the entire argument list before reading any selected artifact.
-fn bundle_file(value: Option<OsString>) -> Result<PathBuf, &'static str> {
-    let value = value.ok_or("missing bundle file argument")?;
+// Repeated evidence selections have multiple values. Keep paths OS-native
+// and distinguish missing values from other options before reading files.
+fn evidence_file(value: Option<OsString>) -> Result<PathBuf, &'static str> {
+    let value = value.ok_or("missing evidence file argument")?;
     if value.is_empty() || value.as_encoded_bytes().starts_with(b"-") {
-        return Err("invalid bundle file argument");
+        return Err("invalid evidence file argument");
     }
     Ok(PathBuf::from(value))
 }
 
-fn bundle_text(value: Option<OsString>) -> Result<String, &'static str> {
-    let value = value.ok_or("missing bundle text argument")?;
+fn evidence_text(value: Option<OsString>) -> Result<String, &'static str> {
+    let value = value.ok_or("missing evidence text argument")?;
     value
         .into_string()
-        .map_err(|_| "invalid bundle text argument")
+        .map_err(|_| "invalid evidence text argument")
+}
+
+fn evidence_id(value: Option<OsString>) -> Result<String, &'static str> {
+    let id = evidence_text(value)?;
+    scope::validate_case_id(&id)?;
+    Ok(id)
+}
+
+fn evidence_kind(value: Option<OsString>) -> Result<Kind, &'static str> {
+    let name = evidence_text(value)?;
+    Kind::ALL
+        .into_iter()
+        .find(|kind| kind.name() == name)
+        .ok_or("unsupported evidence kind")
+}
+
+fn evidence_route(value: Option<OsString>) -> Result<Option<String>, &'static str> {
+    match evidence_text(value)? {
+        route if route == "-" => Ok(None),
+        route if scope::export_route_allowed(&route) => Ok(Some(route)),
+        _ => Err("evidence route must be a route label or -"),
+    }
 }
 
 struct BuildBundleArgs {
@@ -101,32 +123,21 @@ fn bundle_build_args(
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--case") if case_id.is_none() => {
-                let id = bundle_text(args.next())?;
-                scope::validate_case_id(&id)?;
-                case_id = Some(id);
+                case_id = Some(evidence_id(args.next())?);
             }
-            Some("--map") if paths.map.is_none() => paths.map = Some(bundle_file(args.next())?),
-            Some("--output") if output.is_none() => output = Some(bundle_file(args.next())?),
+            Some("--map") if paths.map.is_none() => paths.map = Some(evidence_file(args.next())?),
+            Some("--output") if output.is_none() => output = Some(evidence_file(args.next())?),
             Some("--slot") => {
                 if paths.slots.len() >= bundle::MAX_SLOTS {
                     return Err("bundle slot limit exceeded");
                 }
-                let id = bundle_text(args.next())?;
-                scope::validate_case_id(&id)?;
+                let id = evidence_id(args.next())?;
                 if paths.slots.iter().any(|slot| slot.id == id) {
                     return Err("duplicate bundle slot id");
                 }
-                let name = bundle_text(args.next())?;
-                let kind = Kind::ALL
-                    .into_iter()
-                    .find(|kind| kind.name() == name)
-                    .ok_or("unsupported bundle slot kind")?;
-                let route = match bundle_text(args.next())? {
-                    value if value == "-" => None,
-                    value if value.starts_with('/') => Some(value),
-                    _ => return Err("bundle slot route must be a route label or -"),
-                };
-                let file = bundle_file(args.next())?;
+                let kind = evidence_kind(args.next())?;
+                let route = evidence_route(args.next())?;
+                let file = evidence_file(args.next())?;
                 paths.slots.push(SlotInput {
                     id,
                     kind,
@@ -163,15 +174,74 @@ fn bundle_compare_args(
     args: impl Iterator<Item = OsString>,
 ) -> Result<CompareBundleArgs, &'static str> {
     let mut opts = options(args, &["--before", "--after", "--output"])?;
-    let before = bundle_file(opts.remove("--before"))?;
-    let after = bundle_file(opts.remove("--after"))?;
+    let before = evidence_file(opts.remove("--before"))?;
+    let after = evidence_file(opts.remove("--after"))?;
     let output = opts
         .remove("--output")
-        .map(|value| bundle_file(Some(value)))
+        .map(|value| evidence_file(Some(value)))
         .transpose()?;
     Ok(CompareBundleArgs {
         before,
         after,
+        output,
+    })
+}
+
+struct ReviewRunArgs {
+    case_id: String,
+    paths: review_run::Paths,
+    output: Option<PathBuf>,
+}
+
+fn review_run_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<ReviewRunArgs, &'static str> {
+    let mut case_id = None;
+    let mut paths = review_run::Paths::default();
+    let mut output = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--case") if case_id.is_none() => case_id = Some(evidence_id(args.next())?),
+            Some("--map") if paths.map.is_none() => paths.map = Some(evidence_file(args.next())?),
+            Some("--reuse") if paths.prior.is_none() => {
+                paths.prior = Some(evidence_file(args.next())?)
+            }
+            Some("--output") if output.is_none() => output = Some(evidence_file(args.next())?),
+            Some("--input") => {
+                if paths.inputs.len() >= bundle::MAX_SLOTS {
+                    return Err("review input limit exceeded");
+                }
+                let id = evidence_id(args.next())?;
+                if paths.inputs.iter().any(|entry| entry.id == id) {
+                    return Err("duplicate review input id");
+                }
+                let kind = evidence_kind(args.next())?;
+                // The core validates the kind/format combination against the
+                // current analyzer registry before opening any selected file.
+                let format = evidence_text(args.next())?;
+                let route = evidence_route(args.next())?;
+                let file = evidence_file(args.next())?;
+                paths.inputs.push(review_run::Input {
+                    id,
+                    kind,
+                    format,
+                    route,
+                    file,
+                });
+            }
+            _ => return Err("unknown or duplicate review option; see --help"),
+        }
+    }
+    let case_id = case_id.ok_or("missing case id")?;
+    if paths.inputs.is_empty() {
+        return Err("select at least one review input");
+    }
+    if paths.map.is_none() && paths.inputs.iter().any(|entry| entry.route.is_some()) {
+        return Err("review route associations require a map");
+    }
+    Ok(ReviewRunArgs {
+        case_id,
+        paths,
         output,
     })
 }
@@ -190,6 +260,23 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("review-run") => {
+            let args = review_run_args(args)?;
+            let result = review_run::run(&args.case_id, &args.paths)?;
+            // A completed invocation can contain failed entries. Preserve the
+            // entire run report, but signal incomplete review to the caller.
+            (json(&result)?, args.output, u8::from(result.failed > 0))
+        }
+        Some("review-bundle") => {
+            let mut opts = options(args, &["--run", "--output"])?;
+            let input = evidence_file(opts.remove("--run"))?;
+            let output = opts
+                .remove("--output")
+                .map(|value| evidence_file(Some(value)))
+                .transpose()?;
+            let result = review_run::read_report(&input)?;
+            (json(&review_run::to_bundle(&result)?)?, output, 0)
+        }
         Some("bundle-build") => {
             let args = bundle_build_args(args)?;
             let result = bundle::build_paths(&args.case_id, &args.paths)?;
@@ -809,5 +896,71 @@ mod bundle_cli_args {
         let parsed = bundle_build_args(args.into_iter()).unwrap();
         assert_eq!(parsed.paths.slots[0].file, PathBuf::from(native.clone()));
         assert!(bundle_build_args(vec![OsString::from("--case"), native].into_iter()).is_err());
+    }
+
+    #[test]
+    fn review_run_reuses_evidence_admission_for_mixed_inputs_and_prior() {
+        let args = [
+            "--input",
+            "src",
+            "source",
+            "python",
+            "/owned#/client",
+            "źródło prywatne.py",
+            "--case",
+            "audit-1",
+            "--reuse",
+            "prior.json",
+            "--map",
+            "map.json",
+            "--input",
+            "cfg",
+            "config",
+            "dockerfile",
+            "-",
+            "Dockerfile",
+            "--output",
+            "run.json",
+        ];
+        let parsed = review_run_args(args.map(OsString::from).into_iter()).unwrap();
+        assert_eq!(parsed.case_id, "audit-1");
+        assert_eq!(parsed.paths.prior, Some(PathBuf::from("prior.json")));
+        assert_eq!(parsed.paths.map, Some(PathBuf::from("map.json")));
+        assert_eq!(parsed.paths.inputs.len(), 2);
+        assert_eq!(parsed.paths.inputs[0].kind, Kind::Source);
+        assert_eq!(parsed.paths.inputs[0].format, "python");
+        assert_eq!(
+            parsed.paths.inputs[0].route.as_deref(),
+            Some("/owned#/client")
+        );
+        assert_eq!(
+            parsed.paths.inputs[0].file,
+            PathBuf::from("źródło prywatne.py")
+        );
+        assert_eq!(parsed.paths.inputs[1].kind, Kind::Config);
+        assert_eq!(parsed.paths.inputs[1].format, "dockerfile");
+        assert_eq!(parsed.paths.inputs[1].route, None);
+        assert_eq!(parsed.output, Some(PathBuf::from("run.json")));
+        for malformed in [
+            "--case audit --map map.json", // even a map-only run requires an input
+            "--case audit --reuse prior.json --reuse other.json",
+            "--case audit --input src source python -",
+            "--case audit --input src source python - --output",
+            "--case audit --input src source python /route file.py",
+            "--case audit --map map.json --input src source python /a/../b file.py",
+            "--case audit --input src source python - file.py --input src config dockerfile - Dockerfile",
+        ] {
+            assert!(
+                review_run_args(malformed.split_ascii_whitespace().map(OsString::from)).is_err()
+            );
+        }
+        assert!(matches!(
+            dispatch(
+                "review-run --case audit --input src source unknown - untouched.txt"
+                    .split_ascii_whitespace()
+                    .map(OsString::from)
+            ),
+            Err("unsupported review format")
+        ));
     }
 }

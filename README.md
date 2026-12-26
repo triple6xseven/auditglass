@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.14.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.15.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -428,3 +428,29 @@ Removed slots and changed formats/associations are not remediation evidence.
 A digest binds normalized result bytes only, not input identity, authenticity,
 actual runtime data flow or exploitability. Older Case Evidence v1 archives
 keep their existing schema.
+
+## Repeat Review (v0.15)
+
+Analyze explicit raw source/configuration files once and reuse complete
+normalized results from an explicitly selected previous run if the case,
+slot ID, kind, format, route association, analyzer version, compiled analyzer source/lock fingerprint and exact byte
+fingerprint match. No filesystem discovery, background watch or hidden cache.
+
+```sh
+auditglass review-run --case APP \
+  --input backend source python - backend.py \
+  --input image config dockerfile - Dockerfile --output run1.json
+auditglass review-run --case APP --reuse run1.json \
+  --input backend source python - backend.py \
+  --input image config dockerfile - Dockerfile --output run2.json
+auditglass review-bundle --run run2.json --output application-evidence.json
+```
+
+An optional `--map FILE` permits explicit route associations. SHA-256 of
+raw admitted input bytes is retained in the local run JSON (no source text or
+local paths). It is an equality key, not encryption or evidence authenticity;
+use a trusted previous run. A changed engine version forces a new analysis.
+Unreadable or rejected files are reported without stale success. A partial
+run cannot silently export a successful-looking bundle. On CLI, a run with
+failed slots still emits its report and exits nonzero. The application bundle
+continues to contain only normalized results, without raw input fingerprints.
