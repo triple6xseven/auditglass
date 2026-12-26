@@ -13,9 +13,22 @@ fn main() -> eframe::Result {
             .with_min_inner_size([860.0, 600.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "AuditGlass",
         options,
         Box::new(move |cc| Ok(Box::new(Workbench::new(&cc.egui_ctx, demo, smoke)))),
-    )
+    );
+    // Windows GUI subsystem has no reliable attached stderr. In smoke mode only,
+    // persist a new diagnostic file for CI instead of suppressing renderer errors.
+    if smoke && let Err(error) = &result {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open("auditglass-smoke-error.txt")
+        {
+            let _ = writeln!(file, "{error:?}");
+        }
+    }
+    result
 }

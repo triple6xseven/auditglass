@@ -99,3 +99,34 @@ Network Monitor uses connection-table observations instead of ZxcLagLab's traffi
 ## ADR 06 — Next: deterministic Audit Plan
 
 Nikto's [configuration/selection model](https://github.com/sullo/nikto/wiki/Scan-Tuning) and [reporting](https://www.cirt.net/nikto2-docs/reports.html) inspire profiles, closed typed skill selection, scope, coverage, and reports. The [official repository license](https://github.com/sullo/nikto/blob/main/README.md) restricts reuse of its rule databases; AuditGlass does not copy Nikto code or databases. Keep original tests and typed artifact contracts. A future planner should only select pre-registered checks and explicitly admitted evidence/scope, execute bounded deterministic jobs, record per-check evidence and unknowns, and never invoke arbitrary commands or automatically exploit targets.
+
+### v0.5 implementation and comparison with Kali's ecosystem
+
+The [Kali metapackage documentation](https://www.kali.org/docs/general-use/metapackages/)
+distinguishes the default desktop set from `kali-linux-everything` (the
+complete metapackage catalog). AuditGlass does not install all of these
+packages: distribution packaging is not a portable API. Our Windows/Linux
+engine admits typed evidence, not process names, and never invokes an arbitrary
+external CLI. Separate open-source projects inform interoperable formats:
+
+- [Nikto](https://www.kali.org/tools/nikto/) — profile and rule coverage model;
+  the implementation uses original rules, not its GPL/database content.
+- [OWASP ZAP passive rules](https://www.zaproxy.org/docs/desktop/addons/passive-scan-rules/)
+  — configuration evidence categories; future adapter for operator-supplied,
+  pre-sanitized report metadata, not automatic active scanning.
+- [Trivy](https://www.kali.org/tools/trivy/) — dependency/SBOM and configuration
+  observations; future typed SBOM/report admission (not yet implemented).
+- [Wireshark](https://www.kali.org/tools/wireshark/) — structured protocol
+  observations; current own-host socket metadata and explicit DNS import differ
+  from packet dissection. Future sanitized export interoperability is separate.
+- [MCP 2025-11-25 tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+  — deterministic local skills exposed to clients via explicit text schemas
+  and structured results. The newer stateless protocol is not implemented.
+
+The v0.5 plan composes seven pure core skills with stable ordering and
+four profiles, with explicit missing/failed/excluded/cancelled states.
+GUI and CLI call the same typed file adapter; excluded files are not read.
+The MCP adapter has separate, smaller bounds and exposes six individually
+callable read-only tools. Future imported findings must preserve confidence,
+scope and provenance, and distinguish candidate observations from confirmed
+defects. Passing a plan is not a security certification.

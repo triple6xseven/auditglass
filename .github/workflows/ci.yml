@@ -117,7 +117,10 @@ jobs:
         run: |
           $p = Start-Process desktop/target/release/auditglass-desktop.exe -ArgumentList '--smoke' -PassThru
           if (-not $p.WaitForExit(20000)) { $p.Kill(); throw "GUI smoke timed out" }
-          if ($p.ExitCode -ne 0) { throw "GUI smoke exited $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path auditglass-smoke-error.txt) { Get-Content auditglass-smoke-error.txt }
+            throw "GUI smoke exited $($p.ExitCode)"
+          }
   chrome:
     runs-on: ubuntu-latest
     steps:

@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.4.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.5.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -147,3 +147,28 @@ Tests include malformed headers, strict JSON shape, size limits, case identifier
 - No arbitrary command or MCP execution, payload deployment, remote control, credential capture, exploitation automation, privilege escalation, or stealth/evasion. Future acquisition is bounded and explicitly authorized.
 
 For architecture and source inspiration, see [design decisions](docs/ARCHITECTURE.md). For defensive header guidance, see the [OWASP Secure Headers Project](https://owasp.org/projects/secure-headers-project) and [OWASP HTTP Headers Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html). The implemented checks are intentionally limited heuristics, not an OWASP conformance claim.
+
+## Deterministic Audit Plan and MCP (v0.5)
+
+Open **Audit Plan** in the desktop workspace, choose Web, Code, Inventory
+or Full, select the local evidence files, and run. The same Rust engine is
+available on the command line:
+
+```text
+auditglass plan --case example --profile web --headers examples/headers.txt
+auditglass plan --case example --profile code --source examples/sql_review.py
+auditglass mcp
+```
+
+The plan reports completed, missing, failed, excluded and cancelled checks
+independently. A completed step with zero observations does not prove a site
+is safe; missing evidence is never counted as clean. The SHA-256 per step
+identifies the sanitized result, not the original artifact or its authenticity.
+Plans are offline; the separate Live Web Check remains explicit and manual.
+
+MCP runs over local newline-delimited stdio and supports the 2025-11-25 and
+2025-06-18 handshake revisions. Six closed tools provide the rule catalog,
+header analysis, browser inventory analysis, advisory matching, Python SQL
+source review and indicator counts. They take bounded text, never paths or
+commands, and return sanitized structured evidence. There is no network
+access or remote MCP endpoint; the calling client controls the supplied data.

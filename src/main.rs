@@ -1,15 +1,17 @@
 #![forbid(unsafe_code)]
 use auditglass::{
-    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, exploit_refs, receipt,
-    report, scope, snapshot, sql_review,
+    Inputs, analyze_with_advisories, artifact, assets, catalog, compare, exploit_refs,
+    plan::Profile,
+    plan_io::{self, PlanPaths},
+    receipt, report, scope, snapshot, sql_review,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.4 — local defensive web evidence analysis\n",
+    "AuditGlass 0.5 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -19,6 +21,8 @@ const HELP: &str = concat!(
     "  auditglass catalog [--output FILE]\n",
     "  auditglass sql-review --source PYTHON_FILE [--output FILE]\n",
     "  auditglass references --metadata CSV --cves CVE_LIST [--output FILE]\n",
+    "  auditglass plan --case CASE --profile web|code|inventory|full [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--source FILE] [--metadata CSV] [--cves CVE_LIST] [--assets FILE] [--output FILE]\n",
+    "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
 );
 
@@ -67,6 +71,56 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("plan") => {
+            let mut opts = options(
+                args,
+                &[
+                    "--case",
+                    "--profile",
+                    "--headers",
+                    "--browser",
+                    "--indicators",
+                    "--advisories",
+                    "--source",
+                    "--metadata",
+                    "--cves",
+                    "--assets",
+                    "--output",
+                ],
+            )?;
+            let case = take_text(&mut opts, "--case")?.ok_or("missing case id")?;
+            scope::validate_case_id(&case)?;
+            let profile_name = take_text(&mut opts, "--profile")?.ok_or("missing profile")?;
+            let profile = Profile::ALL
+                .into_iter()
+                .find(|p| p.name() == profile_name)
+                .ok_or("unknown profile")?;
+            let cv = if profile.includes("cve-references") {
+                take_text(&mut opts, "--cves")?.unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if cv.len() > 16384 {
+                return Err("CVE list too large");
+            }
+            let cves = cv
+                .split(|ch: char| ch.is_ascii_whitespace() || ch == ',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let paths = PlanPaths {
+                headers: take_path(&mut opts, "--headers"),
+                browser: take_path(&mut opts, "--browser"),
+                indicators: take_path(&mut opts, "--indicators"),
+                advisories: take_path(&mut opts, "--advisories"),
+                source: take_path(&mut opts, "--source"),
+                metadata: take_path(&mut opts, "--metadata"),
+                assets: take_path(&mut opts, "--assets"),
+                cves,
+            };
+            let result = plan_io::run_paths(&case, profile, &paths, &mut |_| true)?;
+            (json(&result)?, take_path(&mut opts, "--output"), 0)
+        }
         Some("audit") => {
             let mut opts = options(
                 args,
@@ -250,11 +304,81 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
     };
     Ok(Output { data, path, code })
 }
+// Consume one bounded newline-delimited message; on oversize discard no further
+// data and close the session. No unbounded read_line allocation.
+fn mcp_stdio() -> io::Result<()> {
+    const MAX_LINE: usize = 1024 * 1024;
+    let (mut input, mut out) = (io::stdin().lock(), io::stdout().lock());
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let mut eof = false;
+        loop {
+            let bytes = input.fill_buf()?;
+            if bytes.is_empty() {
+                eof = true;
+                break;
+            }
+            let len = bytes
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |i| i + 1);
+            if line.len().saturating_add(len) > MAX_LINE {
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Message exceeds transport limit"}})
+                )?;
+                out.flush()?;
+                return Ok(());
+            }
+            line.extend_from_slice(&bytes[..len]);
+            let newline = bytes[len - 1] == b'\n';
+            input.consume(len);
+            if newline {
+                break;
+            }
+        }
+        if line.is_empty() && eof {
+            return Ok(());
+        }
+        let response = match serde_json::from_slice::<serde_json::Value>(&line) {
+            Ok(request) => auditglass::mcp::handle(request),
+            Err(_) => Some(
+                serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+            ),
+        };
+        if let Some(response) = response {
+            writeln!(
+                out,
+                "{}",
+                serde_json::to_string(&response).map_err(io::Error::other)?
+            )?;
+            out.flush()?;
+        }
+        if eof {
+            return Ok(());
+        }
+    }
+}
+
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_none() || args.peek().is_some_and(|x| x == "--help" || x == "-h") {
         print!("{HELP}");
         return std::process::ExitCode::SUCCESS;
+    }
+    if args.peek().is_some_and(|x| x == "mcp") {
+        args.next();
+        if args.next().is_some() {
+            eprintln!("auditglass: mcp does not accept arguments");
+            return std::process::ExitCode::from(2);
+        }
+        return if mcp_stdio().is_ok() {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
     }
     match dispatch(args) {
         Ok(Output {

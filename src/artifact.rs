@@ -15,10 +15,10 @@ pub fn validate_path(_path: &Path) -> Result<(), &'static str> {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
-        if let Some(Component::Prefix(prefix)) = _path.components().next() {
-            if !matches!(prefix.kind(), Prefix::Disk(_)) {
-                return Err("network and device path namespaces are not supported");
-            }
+        if let Some(Component::Prefix(prefix)) = _path.components().next()
+            && !matches!(prefix.kind(), Prefix::Disk(_))
+        {
+            return Err("network and device path namespaces are not supported");
         }
         // Windows also treats a reserved DOS name followed by an extension
         // as a device, and supports some superscript-digit COM/LPT names.
