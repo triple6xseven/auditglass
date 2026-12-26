@@ -13,7 +13,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.9 — local defensive web evidence analysis\n",
+    "AuditGlass 0.10 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",

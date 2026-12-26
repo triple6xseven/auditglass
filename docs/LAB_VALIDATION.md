@@ -45,3 +45,29 @@ and [WebGoat](https://devguide.owasp.org/en/07-training-education/01-vulnerable-
 These checks do not claim that a hardened fixture is invulnerable.
 Re-run the local acceptance tests and review the exact current input
 coverage before drawing conclusions about any real system.
+
+## 0.10 — deterministic lab verification
+
+The new lab verification runner was independently exercised using the
+packaged-shaped Linux debug binary. A controlled local fixture exposed two
+explicit endpoints (weak and hardened response headers); the manifest expected
+five and zero diagnostic rule observations respectively. Exactly two HEAD
+requests were observed, both returned 200 and both matched. Invalid or
+unauthorized input was independently verified to make zero connections.
+A matching rule set means the diagnostic regression expectation matched,
+not that the application is safe.
+
+The same standalone WebGoat v2023.8 release was restarted on owned
+127.0.0.1 listeners. One selected login-page HEAD returned HTTP 200 in
+244 ms and matched all five previously recorded rule identifiers. The
+normalized report has one matched check, zero mismatches/partial/errors/
+cancelled, and contains no raw endpoint. Both local WebGoat listeners
+were shut down. No account or lesson actions were performed.
+
+The same official Juice Shop v20.5.0 distribution was restarted under
+Node 24.24.0 with a verified numeric-loopback listener and the existing
+local lab's outbound connection restrictions. A one-probe manifest
+matched HTTP 200 in 8 ms and the exact three earlier diagnostic rule IDs.
+The report contained no missing or unexpected rules and no partial,
+error or cancelled check. The listener was shut down. These are repeatable
+diagnostic checks, not passed Juice Shop challenges.

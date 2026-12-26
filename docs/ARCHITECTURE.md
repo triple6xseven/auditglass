@@ -204,3 +204,23 @@ authorization context beyond current analyzers. Locally obtained response
 headers and static deployment/package metadata are valid observations, not
 evidence of challenge completion or exploitability. Training app validation
 reports must distinguish explicit source controls, coverage and unknowns.
+
+## ADR 11 — Bounded lab verification state machine
+
+Separate manifest admission, observation acquisition, and outcome evaluation.
+The Rust core contains no network operations. It admits a versioned strict
+manifest of at most four unique explicitly selected numeric-loopback
+endpoints, with an expected final HTTP status and exact set of known
+header diagnostic rule IDs. The packaged desktop/CLI executor runs the
+existing one-request HEAD transport only after explicit authorization,
+with cancellation at step boundaries and no retries, discovery, payloads,
+authentication or redirects. The manifest cannot express an arbitrary
+host, tool, command, credential or request body.
+
+Result states are matched diagnostic expectation, mismatched expectation,
+partial coverage, observation error and cancelled. Reconstruct the
+published normalized report from the admitted manifest and known observed
+rule IDs; inconsistent derived fields are rejected, and raw URLs,
+paths, server text and credential values are not exported. A matched
+diagnostic set is not proof of application security. This architecture is
+a repeatable local QA/regression engine, not a general attack planner.

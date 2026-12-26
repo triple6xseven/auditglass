@@ -85,6 +85,10 @@ jobs:
       - name: Real own-host connection metadata lab (Linux)
         if: runner.os == 'Linux'
         run: python tasks/network_acceptance.py desktop/target/release/auditglass-connections desktop/target/network-acceptance.json
+      - run: python tasks/lab_verification_acceptance.py desktop/target/release/auditglass-labcheck.exe desktop/target/lab-verification-acceptance.json
+        if: runner.os == 'Windows'
+      - run: python tasks/lab_verification_acceptance.py desktop/target/release/auditglass-labcheck desktop/target/lab-verification-acceptance.json
+        if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -92,11 +96,13 @@ jobs:
           path: |
             desktop/target/release/auditglass-desktop.exe
             desktop/target/release/auditglass-webcheck.exe
+            desktop/target/release/auditglass-labcheck.exe
             desktop/target/release/auditglass-sqlcheck.exe
             desktop/target/release/auditglass-connections.exe
             desktop/target/live-acceptance.json
             desktop/target/sql-acceptance.json
             desktop/target/network-acceptance.json
+            desktop/target/lab-verification-acceptance.json
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -104,11 +110,13 @@ jobs:
           path: |
             desktop/target/release/auditglass-desktop
             desktop/target/release/auditglass-webcheck
+            desktop/target/release/auditglass-labcheck
             desktop/target/release/auditglass-sqlcheck
             desktop/target/release/auditglass-connections
             desktop/target/live-acceptance.json
             desktop/target/sql-acceptance.json
             desktop/target/network-acceptance.json
+            desktop/target/lab-verification-acceptance.json
       - name: Install native headless display dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth libegl1 libgl1-mesa-dri libxkbcommon-x11-0 libxcb-xkb1

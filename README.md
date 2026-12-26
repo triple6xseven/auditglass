@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.9.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.10.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -277,3 +277,54 @@ BuildKit parser behavior at that boundary, without executing a build or
 asserting runtime configuration.
 
 See [local training-application validation](docs/LAB_VALIDATION.md) for the actual Juice Shop, WebGoat and DVWA evidence checks and corrected coverage counterexamples.
+
+## Lab Verification (v0.10)
+
+The desktop **Lab Verification** workspace and the packaged
+`auditglass-labcheck` binary run bounded deterministic diagnostic regression
+checks against explicitly selected endpoints of a local test fixture.
+They are **not** broad target discovery, automatically generated requests,
+or an exploit engine.
+
+Create a local manifest with at most four identified, unique numeric-loopback
+probe endpoints and the exact expected diagnostic rule set for each. The
+endpoint is constructed as HTTP `127.0.0.1` from the supplied local port and
+simple path; no URL, external host, credentials, query, redirects, request
+body, retry or path discovery is admitted. Example for an owned test fixture:
+
+```json
+{
+  "schema": 1,
+  "case_id": "LOCAL_LAB",
+  "probes": [
+    {
+      "id": "header-regression",
+      "port": 39080,
+      "path": "/",
+      "expected_status": 200,
+      "expected_rules": ["hsts.absent", "mime.nosniff", "doc.type-unknown"]
+    }
+  ]
+}
+```
+
+Choose the rules expected for **your** fixture. After starting your own
+fixture on the specified local port, run:
+
+```text
+auditglass-labcheck --i-own-target --manifest lab.json --output lab-result.json
+```
+
+The same typed executor is available in the GUI only after a manifest is
+loaded and the operator confirms the displayed local endpoints. Each
+probe sends at most one HEAD request using the existing bounded response
+header client (ten-second request timeout). Cancellation waits for the
+current step to return and marks unstarted checks as cancelled. The
+normalized report contains only opaque probe labels, rule IDs,
+response status, timing, expectation match and explicit coverage state;
+the local paths and raw response headers are not exported. A matched
+diagnostic expectation is not evidence that the site is safe; incomplete
+header coverage is a separate outcome, not a passing grade. CLI exit 0
+means all diagnostic checks matched without a known incomplete marker,
+1 means mismatch/partial/error or output failure, 2 means invalid input
+or missing authorization.

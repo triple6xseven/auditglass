@@ -17,4 +17,6 @@ pub mod plan_view;
 pub mod review_view;
 pub mod sql_probe;
 pub mod theme;
+pub mod verification_runner;
+pub mod verification_view;
 pub mod views;
