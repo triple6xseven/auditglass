@@ -2,6 +2,7 @@ use crate::{
     assets_view::{self, AssetsState},
     case_view::{self, CaseState},
     config_view::{self, ConfigState},
+    crawler_view::{self, CrawlState},
     egui::{self, RichText},
     forms::{self, Forms, Page},
     import_view::{self, ImportState},
@@ -34,6 +35,7 @@ enum Screen {
     Config,
     Verification,
     Source,
+    Crawl,
 }
 impl Screen {
     fn title(self) -> &'static str {
@@ -51,6 +53,7 @@ impl Screen {
             Self::Config => "Configuration Review",
             Self::Verification => "Lab Verification",
             Self::Source => "Source Review",
+            Self::Crawl => "Site Inventory",
         }
     }
     fn description(self) -> &'static str {
@@ -76,6 +79,7 @@ impl Screen {
                 "Verify explicit local diagnostic expectations, not application safety."
             }
             Self::Source => "Review selected local source syntax. Candidate observations only.",
+            Self::Crawl => "Map published HTML navigation on an owned local development instance.",
         }
     }
 }
@@ -95,6 +99,7 @@ pub struct Workbench {
     config: ConfigState,
     verification: VerificationState,
     source: SourceState,
+    crawl: CrawlState,
     forms: Forms,
     result: Option<Arc<ResultData>>,
     pending: Option<Pending>,
@@ -122,6 +127,7 @@ impl Workbench {
             config: ConfigState::default(),
             verification: VerificationState::default(),
             source: SourceState::default(),
+            crawl: CrawlState::default(),
             forms: Forms::default(),
             result: None,
             pending: None,
@@ -285,7 +291,7 @@ impl Workbench {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new("0.11.0  /  RUST NATIVE").monospace().small().color(p.accent2));
+                    ui.label(RichText::new("0.12.0  /  RUST NATIVE").monospace().small().color(p.accent2));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
@@ -301,7 +307,7 @@ impl Workbench {
                     egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
                     ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
                     ui.add_space(8.0);
-                    for screen in [Screen::Plan,Screen::Verification,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
+                    for screen in [Screen::Plan,Screen::Verification,Screen::Crawl,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
                         ui.add_space(1.0);
                         if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
                             if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
@@ -327,7 +333,7 @@ impl Workbench {
                         self.result=None; self.notice="Result cleared from this session."; self.error=false;
                     }
                     ui.add_space(12.0);
-                    ui.label(RichText::new("Local by default.\nManual authorized check only.\nSession-only workspace.").small().color(p.muted));
+                    ui.label(RichText::new("Local by default.\nExplicit local lab / authorized checks.\nSession-only workspace.").small().color(p.muted));
                     });
                 });
                 ui.add_space(10.0);
@@ -384,6 +390,7 @@ impl Workbench {
                                     Screen::Config=>config_view::show(ui,&mut self.config,p),
                                     Screen::Verification=>verification_view::show(ui,&mut self.verification,p),
                                     Screen::Source=>source_view::show(ui,&mut self.source,p),
+                                    Screen::Crawl=>crawler_view::show(ui,&mut self.crawl,p),
                                     Screen::Catalog=>{
                                         ui.label(RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS").strong().color(p.accent2));
                                         ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text("Filter by rule, source or observation").char_limit(128));
@@ -415,6 +422,7 @@ impl eframe::App for Workbench {
         self.config.poll();
         self.verification.poll();
         self.source.poll();
+        self.crawl.poll();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

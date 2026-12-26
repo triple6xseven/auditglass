@@ -67,7 +67,7 @@ Only the palette concepts and visual hierarchy informed the new UI; neither refe
 1. **Capability registry.** Register built-in pure analyzers and local transforms with a stable identifier, parser/rule version, accepted artifact schema, memory/item limits, and output schema. Select them from a closed typed job set, not arbitrary commands, dynamic plugins, or AI-directed tool calls. The front ends may render descriptors but cannot invent capabilities.
 2. **Asset and observation model.** An asset is an explicitly scoped local case record; its identity does not depend on live name resolution. Each immutable observation has an ID, asset/case reference, source kind, observed and imported times (unknown is valid), source-schema version, analyzer version, completeness and digest of the admitted representation. Separate observed facts, calculated diagnostics and user annotations. A digest binds bytes, not identity or authorization; no secrets or unredacted payloads enter index records.
 3. **Local queries and timeline.** Keep the case's admitted observations unmodified. Build rebuildable indexes by asset ID, source kind, observation time, rule ID and severity. Display filters select rows for presentation only; they neither mutate evidence nor dispatch network operations. Show the total matching/available count and the coverage behind each comparison. Prefer typed local predicates and virtualized rows over scripting or repeatedly scanning/rendering the whole dataset.
-4. **Additional offline input.** Support bounded, pre-sanitized metadata exports from authorized local PCAP analyses, not raw packet capture, payload reassembly, credential inspection or privileged network drivers. Use explicit typed fields (protocol class, length/count, source reference, time, coverage) and reject unsupported records. An optional provider-import adapter should admit only a user-supplied, scoped and redacted observation file, with provider and freshness separate from local evidence. No automatic external lookup, crawling, global scanning or bulk target indexing.
+4. **Additional offline input.** Support bounded, pre-sanitized metadata exports from authorized local PCAP analyses, not raw packet capture, payload reassembly, credential inspection or privileged network drivers. Use explicit typed fields (protocol class, length/count, source reference, time, coverage) and reject unsupported records. An optional provider-import adapter should admit only a user-supplied, scoped and redacted observation file, with provider and freshness separate from local evidence. No automatic external lookup, external crawling, global scanning or bulk target indexing. The separate v0.12 local-development inventory is described below.
 5. **Explicit retention.** Start with a bounded in-memory case index and versioned exports; add durable case storage only after retention, deletion, consent, restart recovery, and duplicate-import semantics are verified. No hidden persistence or sync. The UI displays which evidence is present and what is missing.
 
 ### Proof gates for the next implementation
@@ -252,3 +252,25 @@ resource proxies, not guarantees of a hard memory ceiling. Dense/minified
 valid source may require review in smaller source units; rejection is
 never an empty/clean report. The legacy direct Python sql-review command
 retains its previous admission and parser behavior.
+
+
+## ADR — Site Inventory (v0.12)
+
+The desktop adapter is separate from the offline analysis crate. One
+operator-selected numeric loopback port and simple path define the site.
+A breadth-first queue and hash set admit each same-origin path once. A single
+ureq agent, HTML5 parser and compiled link selectors are reused for the
+invocation; page bodies are discarded after parsing. The GUI uses a worker
+thread, cancellation at page boundaries and explicit export. Neither the core
+CLI nor the MCP tool registry acquires a network traversal entry point.
+
+The CLI reports visited paths, response status/type, link extraction coverage,
+unvisited discovered paths and termination state. Same-origin HTML base
+resolution is supported in the same path subset. Foreign base URLs,
+non-HTML, unsuccessful HTTP status, unavailable/oversized bodies, and
+incomplete traversal are explicit. No script execution, credential handling,
+API discovery, form submission, redirects or query exploration. A
+local development server can return side effects to GET, so the operator
+must own the instance and use a test dataset. The packaged acceptance runs
+against an actual local HTTP fixture and verifies both request history and
+reported coverage.

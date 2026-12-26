@@ -1,7 +1,7 @@
 # AuditGlass
-**v0.11.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.12.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
-AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
+AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
 ## Quick start (Windows / Kali Linux)
 
@@ -34,6 +34,7 @@ cargo build --locked --manifest-path desktop/Cargo.toml --release
 On Linux run `./desktop/target/release/auditglass-desktop` (X11 or Wayland, an OpenGL-capable system; the native file chooser uses the desktop portal, and paths may be typed manually). Requires Rust 1.95+ for egui 0.38.1; the core CLI MSRV is 1.90 for the pinned Tree-sitter dependency. Four native themes derive palette concepts from the owner's ReflexCore and ZxcLagLab projects, with no imported C# or traffic-control code. The built-in synthetic demo needs no files.
 
 - **Live Web Check:** one operator-approved HEAD or GET to an exact HTTPS URL, or numeric-loopback HTTP lab; verifies normal TLS, does not auto-follow redirects or retry, reads response headers only. No cookie store, credentials, proxy, query parameters, crawling or payloads. Captured cookie flags are aggregated without values. Server GET behavior may still have effects; choose HEAD and only authorized targets.
+- **Site Inventory:** deterministic breadth-first navigation of linked HTML pages on an explicitly owned numeric loopback development server. Statuses, coverage, pending paths, and JSON export.
 - **HTTP Workbench:** editable bounded local request/response text, static protocol observations, exact line diff, Base64 and percent transforms. Nothing edited is sent. No automatic raw text export, clipboard or persistence.
 - **Asset Intelligence:** import owned service-observation JSON, search by exact label/port/transport, product substring and observation time, inspect counts and compare snapshots. This is not a global Shodan dataset, scanner or current-state proof.
 - **Rule Catalog:** stable IDs and input-source descriptors; no dynamic arbitrary execution.
@@ -357,3 +358,27 @@ The original `sql-review` Python command remains compatible. MCP now
 exposes five additional read-only language-specific source review tools,
 using the same core with a smaller 256 KiB text limit and bounded output.
 No MCP tool opens a filename, runs a command or contacts a target.
+
+## Site Inventory (v0.12)
+
+The native **Site Inventory** workspace and the packaged
+`auditglass-crawl` executable map ordinary HTML navigation on a development
+server you own at numeric loopback:
+
+```sh
+auditglass-crawl --i-own-target --port 8080 --path / --pages 16 --depth 3
+```
+
+The report lists visited paths, response status/coverage, distinct same-origin
+links and discovered-but-not-fetched paths, in breadth-first order. HTML is
+parsed with a standards-based HTML5 parser; JavaScript and comments are not
+treated as navigation markup. The crawler makes one sequential GET per
+admitted path; it does not follow redirects, query-bearing URLs, credentialed
+URLs, external origins, or submit forms. It never saves response bodies.
+Cancellation and partial coverage are explicit. Only an owned development
+site should be used: GET may have side effects on a badly designed server.
+
+Current coverage is static UTF-8 HTML links, not authenticated browser sessions,
+SPA runtime routing, API enumeration, server-side hidden routes or a
+vulnerability assessment. Non-HTML, failed transport, oversized body, unsupported
+base URL, link limits and exhausted page/depth/time budgets remain visible.
