@@ -8,6 +8,7 @@ pub mod browser;
 pub mod cases;
 pub mod catalog;
 pub mod compare;
+pub mod config;
 pub mod exploit_refs;
 pub mod headers;
 pub mod imports;

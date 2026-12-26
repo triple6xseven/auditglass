@@ -22,6 +22,10 @@ jobs:
         if: runner.os == 'Windows'
       - run: python tasks/smoke.py target/release/auditglass target/acceptance.json
         if: runner.os == 'Linux'
+      - run: python tasks/config_acceptance.py target/release/auditglass.exe
+        if: runner.os == 'Windows'
+      - run: python tasks/config_acceptance.py target/release/auditglass
+        if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:

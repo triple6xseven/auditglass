@@ -167,3 +167,19 @@ Comparison requires identical case IDs. It shows directional differences
 and explicit incomplete/incomparable coverage rather than counting a missing
 observation as repaired. Even a supplied CVE absent from later evidence is
 only not observed in the later source, not a proof of remediation.
+
+## ADR 09 — Deterministic local configuration and dependency checks
+
+This layer consumes explicitly selected configuration/metadata, never
+executes a Dockerfile, package installation, Cargo build, Kubernetes API
+request, or remote lookup. Four format adapters share a bounded input
+boundary, stable ordering, static messages and format-specific one-based
+source locations. The source schema and explicit controls drive observations;
+unresolved, omitted, inherited or unsupported controls remain unknown.
+The result is a local review, not a vulnerability verdict or a proof of
+runtime behavior. Existing CVE metadata and source review remain separate.
+
+Primary references: [Dockerfile reference](https://docs.docker.com/reference/dockerfile/),
+[Kubernetes security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/),
+[npm lockfile format](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json),
+[Cargo metadata format](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html).

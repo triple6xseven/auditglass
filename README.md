@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.7.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.8.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -226,3 +226,29 @@ addresses the observed Windows CI failure on the earlier Glow-only
 build. A compatible Direct3D 12 adapter is required (hardware or available
 software adapter). Linux retains the existing Glow renderer. The CLI
 and evidence engine remain 0.7.0 and are unchanged by this desktop-only fix.
+
+## Configuration Review (v0.8)
+
+Use **Configuration Review** in the desktop workspace or the CLI to
+inspect a specifically selected local file. No containers, package
+managers, builds, Kubernetes services, or external network requests are
+started by the review.
+
+```text
+auditglass config-review --format dockerfile --input Dockerfile
+auditglass config-review --format kubernetes --input manifest.json
+auditglass config-review --format npm-lock --input package-lock.json
+auditglass config-review --format cargo-metadata --input cargo-metadata.json
+```
+
+The Cargo input is an existing JSON export from Cargo metadata format
+version 1; npm supports lockfile versions 2/3. Kubernetes accepts supported
+workload objects in JSON or an explicit List. Dockerfile checks selected
+instructions without executing them. Each observation contains a stable
+rule ID, source-reported control severity, static description and one-based
+location (instruction line, manifest object, canonical package-lock entry,
+or Cargo package array index). Missing or unsupported evidence is counted
+as unknown, not as passing. No raw names, secrets, URLs or commands are
+exported. The tool does not determine actual exploitability or replace
+advisory matching. Input is bounded to 4 MiB; review limits reject excessive
+records instead of silently truncating results.

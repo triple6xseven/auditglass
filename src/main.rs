@@ -2,7 +2,7 @@
 use auditglass::{
     Inputs, analyze_with_advisories, artifact, assets,
     cases::{self, CasePaths},
-    catalog, compare, exploit_refs, imports,
+    catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
     receipt, report, scope, snapshot, sql_review,
@@ -13,7 +13,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.7 — local defensive web evidence analysis\n",
+    "AuditGlass 0.8 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -27,6 +27,7 @@ const HELP: &str = concat!(
     "  auditglass import --format cyclonedx|trivy|sarif|zap --report FILE [--output FILE]\n",
     "  auditglass case-build --case CASE [--plan FILE] [--cyclonedx FILE] [--trivy FILE] [--sarif FILE] [--zap FILE] [--output FILE]\n",
     "  auditglass case-compare --before FILE --after FILE [--output FILE]\n",
+    "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
 );
@@ -76,6 +77,18 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("config-review") => {
+            let mut opts = options(args, &["--format", "--input", "--output"])?;
+            let name = take_text(&mut opts, "--format")?.ok_or("missing configuration format")?;
+            let format = config::Format::ALL
+                .into_iter()
+                .find(|f| f.name() == name)
+                .ok_or("unsupported configuration format")?;
+            let path = required_file(&mut opts, "--input")?;
+            let source = artifact::read_exact(&path, config::MAX_CONFIG_BYTES)?;
+            let result = config::parse(format, &source)?;
+            (json(&result)?, take_path(&mut opts, "--output"), 0)
+        }
         Some("case-build") => {
             let mut opts = options(
                 args,

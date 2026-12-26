@@ -3,6 +3,7 @@ pub use eframe::egui;
 pub mod app;
 pub mod assets_view;
 pub mod case_view;
+pub mod config_view;
 pub mod connections;
 pub mod forms;
 pub mod import_view;

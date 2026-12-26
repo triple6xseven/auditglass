@@ -1,6 +1,7 @@
 use crate::{
     assets_view::{self, AssetsState},
     case_view::{self, CaseState},
+    config_view::{self, ConfigState},
     egui::{self, RichText},
     forms::{self, Forms, Page},
     import_view::{self, ImportState},
@@ -28,6 +29,7 @@ enum Screen {
     Plan,
     Imports,
     Cases,
+    Config,
 }
 impl Screen {
     fn title(self) -> &'static str {
@@ -42,6 +44,7 @@ impl Screen {
             Self::Plan => "Audit Plan",
             Self::Imports => "External Reports",
             Self::Cases => "Case Evidence",
+            Self::Config => "Configuration Review",
         }
     }
     fn description(self) -> &'static str {
@@ -62,6 +65,7 @@ impl Screen {
             Self::Cases => {
                 "Create portable evidence snapshots and compare changes across the same case."
             }
+            Self::Config => "Review selected local configuration and dependency metadata.",
         }
     }
 }
@@ -78,6 +82,7 @@ pub struct Workbench {
     plan: PlanState,
     imports: ImportState,
     cases: CaseState,
+    config: ConfigState,
     forms: Forms,
     result: Option<Arc<ResultData>>,
     pending: Option<Pending>,
@@ -102,6 +107,7 @@ impl Workbench {
             plan: PlanState::default(),
             imports: ImportState::default(),
             cases: CaseState::default(),
+            config: ConfigState::default(),
             forms: Forms::default(),
             result: None,
             pending: None,
@@ -265,7 +271,7 @@ impl Workbench {
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new("0.7.1  /  RUST NATIVE").monospace().small().color(p.accent2));
+                    ui.label(RichText::new("0.8.0  /  RUST NATIVE").monospace().small().color(p.accent2));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
@@ -281,7 +287,7 @@ impl Workbench {
                     egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
                     ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
                     ui.add_space(8.0);
-                    for screen in [Screen::Plan,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
+                    for screen in [Screen::Plan,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
                         ui.add_space(1.0);
                         if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
                             if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
@@ -361,6 +367,7 @@ impl Workbench {
                                     Screen::Plan=>plan_view::show(ui,&mut self.plan,p),
                                     Screen::Imports=>import_view::show(ui,&mut self.imports,p),
                                     Screen::Cases=>case_view::show(ui,&mut self.cases,p),
+                                    Screen::Config=>config_view::show(ui,&mut self.config,p),
                                     Screen::Catalog=>{
                                         ui.label(RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS").strong().color(p.accent2));
                                         ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text("Filter by rule, source or observation").char_limit(128));
@@ -389,6 +396,7 @@ impl eframe::App for Workbench {
         self.plan.poll();
         self.imports.poll();
         self.cases.poll();
+        self.config.poll();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
