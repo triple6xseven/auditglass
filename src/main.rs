@@ -1,26 +1,50 @@
 #![forbid(unsafe_code)]
-use auditglass::{Inputs, analyze, report, scope};
+use auditglass::{Inputs, analyze_with_advisories, compare, receipt, report, scope, snapshot};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "AuditGlass 0.1 — local defensive web evidence analysis\nUsage: auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--format json|markdown|html|csv] [--output FILE]\nAll inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution. Supply at least one artifact.\n";
+const HELP: &str = concat!(
+    "AuditGlass 0.2 — local defensive web evidence analysis\n",
+    "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
+    "  auditglass compare --before FILE --after FILE [--output FILE]\n",
+    "  auditglass receipt --report FILE [--output FILE]\n",
+    "  auditglass verify --report FILE --sha256 HASH [--output FILE]\n",
+    "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
+);
 
-#[derive(Default)]
-struct Args {
-    case: Option<String>,
-    headers: Option<PathBuf>,
-    browser: Option<PathBuf>,
-    indicators: Option<PathBuf>,
-    format: Option<String>,
-    output: Option<PathBuf>,
-}
-fn set<T>(slot: &mut Option<T>, value: T) -> Result<(), &'static str> {
-    if slot.is_some() {
-        return Err("duplicate option");
+type Opts = BTreeMap<String, OsString>;
+fn options(
+    mut args: impl Iterator<Item = OsString>,
+    allowed: &[&str],
+) -> Result<Opts, &'static str> {
+    let mut output = BTreeMap::new();
+    while let Some(flag) = args.next() {
+        let name = flag.to_str().ok_or("invalid option")?;
+        if !allowed.contains(&name) {
+            return Err("unknown option; see --help");
+        }
+        let value = args.next().ok_or("missing option value")?;
+        if output.insert(name.to_owned(), value).is_some() {
+            return Err("duplicate option");
+        }
     }
-    *slot = Some(value);
-    Ok(())
+    Ok(output)
 }
+fn take_path(options: &mut Opts, key: &str) -> Option<PathBuf> {
+    options.remove(key).map(PathBuf::from)
+}
+fn take_text(options: &mut Opts, key: &str) -> Result<Option<String>, &'static str> {
+    options
+        .remove(key)
+        .map(|s| s.into_string().map_err(|_| "invalid textual option"))
+        .transpose()
+}
+fn required_file(options: &mut Opts, key: &str) -> Result<PathBuf, &'static str> {
+    take_path(options, key).ok_or("missing required file option")
+}
+
 fn validate_path(_path: &Path) -> Result<(), &'static str> {
     // Refuse non-local Windows path namespaces before any filesystem call.
     #[cfg(windows)]
@@ -60,79 +84,144 @@ fn validate_path(_path: &Path) -> Result<(), &'static str> {
     }
     Ok(())
 }
-fn read_bounded(path: &Path) -> Result<String, &'static str> {
+fn read_exact(path: &Path, max_bytes: usize) -> Result<String, &'static str> {
     validate_path(path)?;
     // Preflight rejects FIFOs and symlinks before opening; verify the opened handle too.
     // The operator must choose a trusted local directory, not an adversarial filesystem.
     let before = std::fs::symlink_metadata(path).map_err(|_| "cannot inspect artifact")?;
-    if !before.is_file() || before.len() > scope::MAX_ARTIFACT_BYTES as u64 {
+    if !before.is_file() || before.len() > max_bytes as u64 {
         return Err("artifact is not a bounded regular file");
     }
     let f = std::fs::File::open(path).map_err(|_| "cannot open local artifact")?;
     let meta = f.metadata().map_err(|_| "cannot inspect artifact")?;
-    if !meta.is_file() || meta.len() > scope::MAX_ARTIFACT_BYTES as u64 {
+    if !meta.is_file() || meta.len() > max_bytes as u64 {
         return Err("artifact is not a bounded regular file");
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    f.take(scope::MAX_ARTIFACT_BYTES as u64 + 1)
+    f.take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "cannot read local artifact")?;
-    scope::validate_artifact(&bytes, scope::MAX_ARTIFACT_BYTES)?;
-    let text = String::from_utf8(bytes).map_err(|_| "invalid UTF-8 artifact")?;
-    Ok(match text.strip_prefix('\u{feff}') {
-        Some(s) => s.to_owned(),
-        None => text,
-    })
+    scope::validate_artifact(&bytes, max_bytes)?;
+    String::from_utf8(bytes).map_err(|_| "invalid UTF-8 artifact")
 }
-fn parse(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Args, &'static str> {
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("audit")) {
-        return Err("expected audit command; see --help");
+fn read_bounded(path: &Path) -> Result<String, &'static str> {
+    let mut text = read_exact(path, scope::MAX_ARTIFACT_BYTES)?;
+    if text.starts_with('\u{feff}') {
+        text.drain(..3);
     }
-    let mut parsed = Args::default();
-    while let Some(flag) = args.next() {
-        let v = args.next().ok_or("missing option value")?;
-        match flag.to_str() {
-            Some("--case") => set(
-                &mut parsed.case,
-                v.into_string().map_err(|_| "invalid case id")?,
-            )?,
-            Some("--headers") => set(&mut parsed.headers, v.into())?,
-            Some("--browser") => set(&mut parsed.browser, v.into())?,
-            Some("--indicators") => set(&mut parsed.indicators, v.into())?,
-            Some("--output") => set(&mut parsed.output, v.into())?,
-            Some("--format") => set(
-                &mut parsed.format,
-                v.into_string().map_err(|_| "invalid format")?,
-            )?,
-            _ => return Err("unknown option; see --help"),
+    Ok(text)
+}
+struct Output {
+    data: String,
+    path: Option<PathBuf>,
+    code: u8,
+}
+fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
+    serde_json::to_string_pretty(value).map_err(|_| "cannot serialize report")
+}
+fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
+    let command = args.next().ok_or("expected command; see --help")?;
+    let (data, path, code) = match command.to_str() {
+        Some("audit") => {
+            let mut opts = options(
+                args,
+                &[
+                    "--case",
+                    "--headers",
+                    "--browser",
+                    "--indicators",
+                    "--advisories",
+                    "--format",
+                    "--output",
+                ],
+            )?;
+            let case = take_text(&mut opts, "--case")?.ok_or("missing case id")?;
+            scope::validate_case_id(&case)?;
+            let format = take_text(&mut opts, "--format")?.unwrap_or_else(|| "json".to_owned());
+            if !matches!(format.as_str(), "json" | "markdown" | "html" | "csv") {
+                return Err("unsupported format");
+            }
+            let h = take_path(&mut opts, "--headers")
+                .as_deref()
+                .map(read_bounded)
+                .transpose()?;
+            let b = take_path(&mut opts, "--browser")
+                .as_deref()
+                .map(read_bounded)
+                .transpose()?;
+            let i = take_path(&mut opts, "--indicators")
+                .as_deref()
+                .map(read_bounded)
+                .transpose()?;
+            let a = take_path(&mut opts, "--advisories")
+                .as_deref()
+                .map(read_bounded)
+                .transpose()?;
+            let result = analyze_with_advisories(
+                Inputs {
+                    case_id: &case,
+                    headers: h.as_deref(),
+                    browser: b.as_deref(),
+                    indicators: i.as_deref(),
+                },
+                a.as_deref(),
+            )?;
+            let data = match format.as_str() {
+                "json" => json(&result)?,
+                "markdown" => report::markdown(&result),
+                "html" => report::html(&result),
+                "csv" => report::csv(&result),
+                _ => return Err("unsupported format"),
+            };
+            (data, take_path(&mut opts, "--output"), 0)
         }
-    }
-    Ok(parsed)
-}
-fn run(parsed: Args) -> Result<(String, Option<PathBuf>), &'static str> {
-    let case = parsed.case.as_deref().ok_or("missing case id")?;
-    scope::validate_case_id(case)?;
-    let format = parsed.format.as_deref().unwrap_or("json");
-    if !matches!(format, "json" | "markdown" | "html" | "csv") {
-        return Err("unsupported format");
-    }
-    let h = parsed.headers.as_deref().map(read_bounded).transpose()?;
-    let b = parsed.browser.as_deref().map(read_bounded).transpose()?;
-    let i = parsed.indicators.as_deref().map(read_bounded).transpose()?;
-    let result = analyze(Inputs {
-        case_id: case,
-        headers: h.as_deref(),
-        browser: b.as_deref(),
-        indicators: i.as_deref(),
-    })?;
-    let output = match format {
-        "json" => serde_json::to_string_pretty(&result).map_err(|_| "cannot serialize report"),
-        "markdown" => Ok(report::markdown(&result)),
-        "html" => Ok(report::html(&result)),
-        "csv" => Ok(report::csv(&result)),
-        _ => Err("unsupported format"),
-    }?;
-    Ok((output, parsed.output))
+        Some("compare") => {
+            let mut opts = options(args, &["--before", "--after", "--output"])?;
+            let before = read_exact(
+                &required_file(&mut opts, "--before")?,
+                snapshot::MAX_REPORT_BYTES,
+            )?;
+            let before = snapshot::parse(before.strip_prefix('\u{feff}').unwrap_or(&before))?;
+            let after = read_exact(
+                &required_file(&mut opts, "--after")?,
+                snapshot::MAX_REPORT_BYTES,
+            )?;
+            let after = snapshot::parse(after.strip_prefix('\u{feff}').unwrap_or(&after))?;
+            (
+                json(&compare::compare(&before, &after)?)?,
+                take_path(&mut opts, "--output"),
+                0,
+            )
+        }
+        Some("receipt") => {
+            let mut opts = options(args, &["--report", "--output"])?;
+            let input = read_exact(
+                &required_file(&mut opts, "--report")?,
+                snapshot::MAX_REPORT_BYTES,
+            )?;
+            (
+                json(&receipt::create(&input)?)?,
+                take_path(&mut opts, "--output"),
+                0,
+            )
+        }
+        Some("verify") => {
+            let mut opts = options(args, &["--report", "--sha256", "--output"])?;
+            let hash = take_text(&mut opts, "--sha256")?.ok_or("missing expected SHA-256")?;
+            let input = read_exact(
+                &required_file(&mut opts, "--report")?,
+                snapshot::MAX_REPORT_BYTES,
+            )?;
+            let verified = receipt::verify(&input, &hash)?;
+            (
+                json(&serde_json::json!({"schema":1,"verified":verified}))?,
+                take_path(&mut opts, "--output"),
+                u8::from(!verified),
+            )
+        }
+        _ => return Err("unknown command; see --help"),
+    };
+    Ok(Output { data, path, code })
 }
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -140,8 +229,12 @@ fn main() -> std::process::ExitCode {
         print!("{HELP}");
         return std::process::ExitCode::SUCCESS;
     }
-    match parse(args).and_then(run) {
-        Ok((mut output, path)) => {
+    match dispatch(args) {
+        Ok(Output {
+            data: mut output,
+            path,
+            code,
+        }) => {
             if !output.ends_with('\n') {
                 output.push('\n');
             }
@@ -159,7 +252,7 @@ fn main() -> std::process::ExitCode {
                     .map_err(|_| "cannot write report")
             };
             match written {
-                Ok(()) => std::process::ExitCode::SUCCESS,
+                Ok(()) => std::process::ExitCode::from(code),
                 Err(e) => {
                     eprintln!("auditglass: {e}");
                     std::process::ExitCode::FAILURE

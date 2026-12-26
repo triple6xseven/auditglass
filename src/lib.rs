@@ -1,11 +1,15 @@
 #![forbid(unsafe_code)]
 use serde::Serialize;
 
+pub mod advisory;
 pub mod browser;
+pub mod compare;
 pub mod headers;
 pub mod intel;
+pub mod receipt;
 pub mod report;
 pub mod scope;
+pub mod snapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,8 +55,21 @@ pub struct Inputs<'a> {
 
 /// Pure analysis; input is explicitly supplied by the operator. No network or command execution.
 pub fn analyze(inputs: Inputs<'_>) -> Result<Report, &'static str> {
+    analyze_with_advisories(inputs, None)
+}
+
+/// Extends the v1 analysis input without breaking the existing library entry point.
+/// Advisory evidence is user-supplied and exact-version only.
+pub fn analyze_with_advisories(
+    inputs: Inputs<'_>,
+    advisory_input: Option<&str>,
+) -> Result<Report, &'static str> {
     scope::validate_case_id(inputs.case_id)?;
-    if inputs.headers.is_none() && inputs.browser.is_none() && inputs.indicators.is_none() {
+    if inputs.headers.is_none()
+        && inputs.browser.is_none()
+        && inputs.indicators.is_none()
+        && advisory_input.is_none()
+    {
         return Err("at least one local artifact is required");
     }
     let mut findings = Vec::new();
@@ -63,6 +80,10 @@ pub fn analyze(inputs: Inputs<'_>) -> Result<Report, &'static str> {
     if let Some(b) = inputs.browser {
         scope::validate_artifact(b.as_bytes(), scope::MAX_ARTIFACT_BYTES)?;
         findings.extend(browser::analyze(b)?);
+    }
+    if let Some(a) = advisory_input {
+        scope::validate_artifact(a.as_bytes(), scope::MAX_ARTIFACT_BYTES)?;
+        findings.extend(advisory::analyze(a)?);
     }
     let indicators = match inputs.indicators {
         Some(i) => {

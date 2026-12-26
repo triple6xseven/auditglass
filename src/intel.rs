@@ -13,22 +13,28 @@ use std::{collections::BTreeSet, net::IpAddr};
 /// TLDs. A 64-digit ASCII hex value is classified *syntactically* as SHA-256;
 /// never pass passwords, API keys, or whole logs into the indicator importer.
 pub fn normalize(input: &str) -> Vec<String> {
-    let mut records = BTreeSet::new();
-    for line in input.lines() {
-        let value = line.trim_matches([' ', '\t']);
-        // DNS is the longest supported syntax (253 bytes plus a root dot).
-        if value.is_empty() || value.len() > 254 || !value.is_ascii() {
-            continue;
-        }
-        if let Ok(ip) = value.parse::<IpAddr>() {
-            records.insert(format!("ip:{ip}"));
-        } else if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
-            records.insert(format!("sha256:{}", value.to_ascii_lowercase()));
-        } else if let Some(domain) = dns_name(value) {
-            records.insert(format!("domain:{}", domain.to_ascii_lowercase()));
-        }
+    input
+        .lines()
+        .filter_map(normalize_one)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// One manually supplied indicator, without building a temporary set or vector.
+/// Snapshot validation calls this directly and separately enforces byte-exact canonical text.
+pub(crate) fn normalize_one(line: &str) -> Option<String> {
+    let value = line.trim_matches([' ', '\t']);
+    if value.is_empty() || value.len() > 254 || !value.is_ascii() {
+        return None;
     }
-    records.into_iter().collect()
+    if let Ok(ip) = value.parse::<IpAddr>() {
+        Some(format!("ip:{ip}"))
+    } else if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("sha256:{}", value.to_ascii_lowercase()))
+    } else {
+        dns_name(value).map(|name| format!("domain:{}", name.to_ascii_lowercase()))
+    }
 }
 
 fn dns_name(value: &str) -> Option<&str> {

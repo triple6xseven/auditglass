@@ -1,11 +1,11 @@
 # AuditGlass
-**v0.1.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.2.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. It does not connect to websites, inspect browser profiles, execute commands, exploit systems, capture credentials, or perform post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
 ## Quick start (Windows / Kali Linux)
 
-Install Rust stable using the official [Rust installation guide](https://www.rust-lang.org/tools/install). The source targets Rust 1.85+ and edition 2024; the first build uses Rust 1.101.0. In this directory:
+Install Rust stable using the official [Rust installation guide](https://www.rust-lang.org/tools/install). The source targets Rust 1.85+ and edition 2024; the initial builds use Rust 1.101.0. In this directory:
 
 ```powershell
 cargo build --locked --release
@@ -33,6 +33,21 @@ CI is configured to compile and test on Windows and Linux and attach native exec
 
 Reports go to standard output by default. Use `--output FILE` for direct UTF-8 output without a BOM (new files only), especially on PowerShell 5.1. UTF-8 input BOM and CRLF are accepted; UTF-16 exports are rejected. Use a user-chosen local output file and restrict the report audience: explicit IOC inputs are retained as normalized indicator strings. Do not input personal or secret material. Network-mounted drives and reparse points are outside the application's guarantees; choose trusted local files and directories. No claim is made that the tool can determine mount provenance or safely race an adversarial filesystem.
 
+## Compare and verify local reports (v0.2)
+
+```powershell
+.\target\release\auditglass.exe audit --case DEMO --headers examples\headers.txt --advisories examples\advisories.json --output before.json
+.\target\release\auditglass.exe audit --case DEMO --headers examples\headers.txt --output after.json
+.\target\release\auditglass.exe compare --before before.json --after after.json
+.\target\release\auditglass.exe receipt --report before.json --output receipt.json
+.\target\release\auditglass.exe verify --report before.json --sha256 <digest-from-receipt>
+```
+
+- `compare` validates the version 1 JSON schema, requires the same case ID, returns only known rule IDs/severities and indicator change counts. It discards imported titles/details; unknown rule IDs and duplicate fields, rule IDs or indicators are rejected. **Not observed** does not mean resolved. A later report may cover different artifacts. **Unchanged** means only the matching rule ID and severity, not equal counts, detail, coverage, or security.
+- `receipt` hashes exact bytes of a structurally valid AuditGlass report, including BOM and newlines; `verify` returns JSON with `verified` true (exit 0) or false (exit 1). Invalid reports or inputs fail with exit 2. A digest is useful for detecting a change only if the expected digest is separately trusted; it is not a signature, independent provenance, or proof of factual accuracy.
+- `--advisories` compares a supplied local component inventory and advisory records by **exact** name/version equality. It reports aggregate counts by supplied severity, not confirmed vulnerabilities or exploitability. No online lookups, version ranges, target discovery, or arbitrary query execution. The sample advisory is fictional.
+- Raw inputs retain the 2 MiB limit; imported JSON reports allow up to 12 MiB to accommodate typed-prefix and pretty-JSON expansion. All arrays and individual fields are bounded.
+
 ## Architecture
 
 ```
@@ -53,7 +68,7 @@ Reports go to standard output by default. Use `--output FILE` for direct UTF-8 o
          JSON / Markdown / HTML / CSV (no active content)
 ```
 
-The analysis graph is pure: no filesystem, network, shell, or OS-specific API inside the analysis modules. The CLI controls file I/O and byte budgets. Report renderers do **not** substitute for redaction: only the typed analyzer layer may create evidence; free-form input is never a finding detail. JSON serialization relies on serde instead of handwritten escaping. No global mutable state, unsafe code, or executor/runtime is required for these bounded synchronous workloads.
+The analysis graph is pure: no filesystem, network, shell, or OS-specific API inside the analysis modules. The CLI controls file I/O and byte budgets. Report renderers do **not** substitute for redaction: only the typed analyzer layer may create evidence; free-form input is never a finding detail. JSON serialization relies on serde instead of handwritten escaping. The snapshot/diff layer is separate from original analysis. SHA-256 uses RustCrypto sha2; a receipt is intentionally not an authentication mechanism. No global mutable state, unsafe code, or executor/runtime is required for these bounded synchronous workloads.
 
 ## Verification
 
@@ -68,7 +83,7 @@ Tests include malformed headers, strict JSON shape, size limits, case identifier
 
 ## Roadmap — not yet implemented
 
-- Local desktop UI, case history and evidence attachments with explicit retention/consent controls.
+- Local desktop UI, persistent case history and evidence attachments with explicit retention/consent controls.
 - Import of signed, redacted reports from approved inventory and threat-intelligence providers; provenance and freshness tracked independently from severity.
 - Optional bounded read-only enrichment against explicitly configured services, with operator review before any data leaves the machine.
 - Policy-as-data diagnostics, reproducible regression benchmarks, signed release artifacts, software bill of materials, and independently reviewed safeguards.

@@ -237,7 +237,7 @@ pub fn analyze(input: &str) -> Result<Vec<Finding>, &'static str> {
         .next()
         .unwrap_or("")
         .trim();
-    let has_body = !matches!(status, 204 | 205 | 301..=304 | 307 | 308);
+    let has_body = !matches!(status, 204 | 205 | 304);
     if has_body && (mime.is_empty() || types.next().is_some()) {
         out.push(finding(
             "doc.type-unknown",
@@ -353,6 +353,16 @@ mod tests {
             !ids("HTTP/1.1 304 Not Modified\nContent-Type: text/html\n\n").contains(&"doc.csp")
         );
     }
+    #[test]
+    fn html_redirect_can_contain_an_html_body() {
+        let observed = ids("HTTP/1.1 302 Found\nContent-Type: text/html\n\n");
+        assert!(observed.contains(&"doc.csp"));
+        assert!(observed.contains(&"doc.framing"));
+        assert!(
+            !ids("HTTP/1.1 304 Not Modified\nContent-Type: text/html\n\n").contains(&"doc.csp")
+        );
+    }
+
     #[test]
     fn cookie_counts_no_identifiers_or_values() {
         let r = analyze("Set-Cookie: PRIVATE_NAME=SECRET; SameSite=None\nSet-Cookie: z=SecureHttpOnly; NotSecure; SameSite=Lax\nSet-Cookie: a=b; Secure; hTtPoNlY; SameSite=Lax; SameSite=None\nSet-Cookie: broken\nPrivate: SECRET\n\n").unwrap();
