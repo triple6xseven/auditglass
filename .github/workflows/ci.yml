@@ -97,6 +97,10 @@ jobs:
         if: runner.os == 'Windows'
       - run: python tasks/crawl_acceptance.py desktop/target/release/auditglass-crawl
         if: runner.os == 'Linux'
+      - run: python tasks/site_map_acceptance.py desktop/target/release/auditglass-site-map.exe
+        if: runner.os == 'Windows'
+      - run: python tasks/site_map_acceptance.py desktop/target/release/auditglass-site-map
+        if: runner.os == 'Linux'
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -106,6 +110,7 @@ jobs:
             desktop/target/release/auditglass-webcheck.exe
             desktop/target/release/auditglass-labcheck.exe
             desktop/target/release/auditglass-crawl.exe
+            desktop/target/release/auditglass-site-map.exe
             desktop/target/release/auditglass-sqlcheck.exe
             desktop/target/release/auditglass-connections.exe
             desktop/target/live-acceptance.json
@@ -121,6 +126,7 @@ jobs:
             desktop/target/release/auditglass-webcheck
             desktop/target/release/auditglass-labcheck
             desktop/target/release/auditglass-crawl
+            desktop/target/release/auditglass-site-map
             desktop/target/release/auditglass-sqlcheck
             desktop/target/release/auditglass-connections
             desktop/target/live-acceptance.json

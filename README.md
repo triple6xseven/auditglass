@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.12.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.13.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -382,3 +382,25 @@ Current coverage is static UTF-8 HTML links, not authenticated browser sessions,
 SPA runtime routing, API enumeration, server-side hidden routes or a
 vulnerability assessment. Non-HTML, failed transport, oversized body, unsupported
 base URL, link limits and exhausted page/depth/time budgets remain visible.
+
+## Offline Site Map (v0.13)
+
+Pair HTML exports you selected with explicit route labels in the native
+**Offline Site Map** workspace, or the packaged CLI:
+
+```sh
+auditglass-site-map --origin https://example.invalid --entry / \
+  --page / index.html --page /about about.html \
+  --page '/app#/settings' exported-settings.html
+```
+
+The supplied origin is only a URL resolution context, never contacted. Reports
+record directed navigation edges, inbound counts, routes reached from the
+chosen entry, unlinked exports, and links whose HTML exports have not been
+supplied. Simple SPA hash routes are distinguished offline; script contents,
+ordinary in-page anchors, login sessions, query values, markup and local file
+paths are not exported. A missing export is not a broken live URL. Unreadable
+exports and partial link extraction are separate states. Output order is stable
+regardless of input order. The CLI writes JSON to stdout; the GUI has explicit
+JSON export. No new dependency or network capability is added to the offline
+graph.

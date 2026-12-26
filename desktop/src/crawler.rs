@@ -1,7 +1,7 @@
 //! Read-only navigation inventory of an explicitly owned local development site.
 //! No authentication, script execution, query generation, form submissions,
 //! redirects, external links, or vulnerability verdicts.
-use scraper::{ElementRef, Html, Selector};
+use crate::html_navigation::{LinkExtractor, Mode, path_allowed};
 use serde::Serialize;
 use std::{
     collections::{HashSet, VecDeque},
@@ -13,8 +13,6 @@ use url::Url;
 pub const MAX_PAGES: usize = 32;
 pub const MAX_DEPTH: usize = 4;
 const MAX_BODY: u64 = 512 * 1024;
-const MAX_PATH: usize = 1024;
-const MAX_LINKS: usize = 128;
 const BUDGET: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
@@ -60,16 +58,6 @@ pub struct Report {
     pub traversal_exhausted: bool,
 }
 
-fn path_allowed(path: &str) -> bool {
-    path.starts_with('/')
-        && !path.contains("//")
-        && path.len() <= MAX_PATH
-        && path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/-_.~".contains(&b))
-        && !path.split('/').any(|p| matches!(p, "." | ".."))
-}
-
 impl Options {
     pub fn validate(&self) -> Result<(), &'static str> {
         if !self.owned {
@@ -85,92 +73,12 @@ impl Options {
     }
 }
 
-fn link_path(page: &Url, href: &str) -> Option<String> {
-    let href = href.trim();
-    if href.is_empty()
-        || href.starts_with('#')
-        || href.len() > MAX_PATH
-        || href
-            .bytes()
-            .any(|b| b.is_ascii_control() || matches!(b, b'\\' | b'?' | b'%' | b'@'))
-    {
-        return None;
-    }
-    let mut link = page.join(href).ok()?;
-    if link.origin() != page.origin()
-        || link.query().is_some()
-        || !link.username().is_empty()
-        || link.password().is_some()
-        || !path_allowed(link.path())
-    {
-        return None;
-    }
-    link.set_fragment(None);
-    Some(link.path().to_owned())
-}
-
-fn in_template(element: &ElementRef<'_>) -> bool {
-    element
-        .ancestors()
-        .filter_map(ElementRef::wrap)
-        .any(|e| e.value().name() == "template")
-}
-
-fn links(url: &Url, body: &str, page: &mut Page, anchor: &Selector, base: &Selector) {
-    let document = Html::parse_document(body);
-    // The first declared base governs browser-relative link resolution. A base
-    // outside the admitted origin/path subset is reported, not guessed.
-    let resolved_base;
-    let url = if let Some(element) = document.select(base).find(|e| !in_template(e)) {
-        let href = element.value().attr("href").unwrap_or_default();
-        let admitted = if href.trim().is_empty() {
-            Some(url.clone())
-        } else {
-            link_path(url, href).and_then(|path| url.join(&path).ok())
-        };
-        let Some(admitted) = admitted else {
-            page.base_unsupported = true;
-            return;
-        };
-        resolved_base = admitted;
-        &resolved_base
-    } else {
-        url
-    };
-    let mut seen = HashSet::new();
-    for (index, el) in document.select(anchor).enumerate() {
-        if index == MAX_LINKS {
-            page.links_truncated = true;
-            break;
-        }
-        if in_template(&el)
-            || el.value().attr("rel").is_some_and(|r| {
-                r.split_ascii_whitespace()
-                    .any(|s| s.eq_ignore_ascii_case("nofollow"))
-            })
-        {
-            page.skipped_links += 1;
-            continue;
-        }
-        match el
-            .value()
-            .attr("href")
-            .and_then(|href| link_path(url, href))
-        {
-            Some(path) if seen.insert(path.clone()) => page.links.push(path),
-            Some(_) => (),
-            None => page.skipped_links += 1,
-        }
-    }
-}
-
 fn fetch(
     agent: &ureq::Agent,
     origin: &Url,
     path: String,
     depth: usize,
-    anchor: &Selector,
-    base: &Selector,
+    extractor: &LinkExtractor,
 ) -> Page {
     let mut page = Page {
         path,
@@ -218,7 +126,11 @@ fn fetch(
         return page;
     };
     page.state = State::Html;
-    links(&url, body, &mut page, anchor, base);
+    let extracted = extractor.extract(&url, body, Mode::Path);
+    page.links = extracted.links;
+    page.skipped_links = extracted.skipped_links;
+    page.links_truncated = extracted.links_truncated;
+    page.base_unsupported = extracted.base_unsupported;
     page
 }
 
@@ -228,8 +140,7 @@ pub fn run(options: &Options, cancel: &AtomicBool) -> Result<Report, &'static st
     options.validate()?;
     let origin = Url::parse(&format!("http://127.0.0.1:{}/", options.port))
         .map_err(|_| "invalid local origin")?;
-    let anchor = Selector::parse("a[href], area[href]").map_err(|_| "invalid internal selector")?;
-    let base = Selector::parse("base[href]").map_err(|_| "invalid internal selector")?;
+    let extractor = LinkExtractor::new()?;
     let agent = ureq::Agent::new_with_config(
         ureq::config::Config::builder()
             .proxy(None)
@@ -240,7 +151,7 @@ pub fn run(options: &Options, cancel: &AtomicBool) -> Result<Report, &'static st
             .max_response_header_size(64 * 1024)
             .max_idle_connections(0)
             .max_idle_connections_per_host(0)
-            .user_agent("AuditGlass-Crawl/0.12 (local development inventory)")
+            .user_agent("AuditGlass-Crawl/0.13 (local development inventory)")
             .accept_encoding("")
             .build(),
     );
@@ -265,7 +176,7 @@ pub fn run(options: &Options, cancel: &AtomicBool) -> Result<Report, &'static st
                 .extend(queue.into_iter().map(|(p, _)| p));
             break;
         }
-        let page = fetch(&agent, &origin, path, depth, &anchor, &base);
+        let page = fetch(&agent, &origin, path, depth, &extractor);
         for link in &page.links {
             if seen.insert(link.clone()) {
                 queue.push_back((link.clone(), depth + 1));
@@ -291,87 +202,6 @@ pub fn run(options: &Options, cancel: &AtomicBool) -> Result<Report, &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn resolves_only_simple_same_origin_links() {
-        let page = Url::parse("http://127.0.0.1:8080/a/b").unwrap();
-        for (link, expected) in [
-            ("../c", "/c"),
-            ("/abc#section", "/abc"),
-            ("d", "/a/d"),
-            ("http://127.0.0.1:8080/x", "/x"),
-        ] {
-            assert_eq!(link_path(&page, link).as_deref(), Some(expected));
-        }
-        for link in [
-            "#section",
-            "/x?k=v",
-            "/%2f",
-            "https://127.0.0.1:8080/x",
-            "//127.0.0.1:9999/x",
-            "//example.invalid/x",
-            "javascript:x",
-            "mailto:a@b",
-            "/a\\b",
-        ] {
-            assert_eq!(link_path(&page, link), None);
-        }
-    }
-    #[test]
-    fn html_parser_does_not_invent_links_in_script_and_comments() {
-        let url = Url::parse("http://127.0.0.1:8080/").unwrap();
-        let mut page = Page {
-            path: "/".into(),
-            depth: 0,
-            status: Some(200),
-            state: State::Html,
-            links: vec![],
-            skipped_links: 0,
-            links_truncated: false,
-            base_unsupported: false,
-        };
-        links(
-            &url,
-            "<script>const s='<a href=/fake>'</script><!-- <a href=/fake2> --><template><a href=/fake3>inert</a></template><a HREF='/one'>1</a><a href=/one#s>dup</a><a href=/two rel=nofollow>2</a><area href=/three>",
-            &mut page,
-            &Selector::parse("a[href], area[href]").unwrap(),
-            &Selector::parse("base[href]").unwrap(),
-        );
-        assert_eq!(page.links, ["/one", "/three"]);
-        assert_eq!(page.skipped_links, 2);
-    }
-    #[test]
-    fn resolves_local_base_and_reports_foreign_base() {
-        let url = Url::parse("http://127.0.0.1:8080/a").unwrap();
-        let anchor = Selector::parse("a[href], area[href]").unwrap();
-        let base = Selector::parse("base[href]").unwrap();
-        for (markup, expected, unsupported) in [
-            (
-                "<base href='/docs/'><a href='guide'>guide</a>",
-                vec!["/docs/guide"],
-                false,
-            ),
-            (
-                "<base href='https://example.invalid/'><a href='guide'>guide</a>",
-                vec![],
-                true,
-            ),
-        ] {
-            let mut page = Page {
-                path: "/a".into(),
-                depth: 0,
-                status: Some(200),
-                state: State::Html,
-                links: vec![],
-                skipped_links: 0,
-                links_truncated: false,
-                base_unsupported: false,
-            };
-            links(&url, markup, &mut page, &anchor, &base);
-            assert_eq!(page.links, expected);
-            assert_eq!(page.base_unsupported, unsupported);
-        }
-    }
-
     #[test]
     fn cancelled_before_start_has_no_requests() {
         let options = Options {

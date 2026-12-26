@@ -274,3 +274,15 @@ local development server can return side effects to GET, so the operator
 must own the instance and use a test dataset. The packaged acceptance runs
 against an actual local HTTP fixture and verifies both request history and
 reported coverage.
+
+## ADR — Offline Site Map (v0.13)
+
+Extract HTML navigation through a shared pure parser used by the local live
+inventory and explicitly selected HTML exports. Only the offline mode retains
+simple hash routes and nofollow links as graph edges; the live traversal keeps
+its existing admitted path semantics. The offline origin is a resolution
+context, not a network destination. A directed route graph uses an indexed
+adjacency list and breadth-first reachability from the selected entry, retaining
+unknown/unavailable exports separately from observed links. The graph does not
+infer runtime routes or authenticate to a website. Case-local coverage can
+later correlate with separately imported source observations without recrawling.
