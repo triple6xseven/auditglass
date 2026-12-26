@@ -15,6 +15,7 @@ pub mod network_view;
 pub mod plan_results;
 pub mod plan_view;
 pub mod review_view;
+pub mod source_view;
 pub mod sql_probe;
 pub mod theme;
 pub mod verification_runner;

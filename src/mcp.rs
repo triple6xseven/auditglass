@@ -30,14 +30,24 @@ enum Tool {
     Browser,
     Advisories,
     SqlSource,
+    JsSource,
+    TsSource,
+    TsxSource,
+    JavaSource,
+    PhpSource,
     Indicators,
 }
-const TOOLS: [Tool; 6] = [
+const TOOLS: [Tool; 11] = [
     Tool::Catalog,
     Tool::Headers,
     Tool::Browser,
     Tool::Advisories,
     Tool::SqlSource,
+    Tool::JsSource,
+    Tool::TsSource,
+    Tool::TsxSource,
+    Tool::JavaSource,
+    Tool::PhpSource,
     Tool::Indicators,
 ];
 
@@ -55,6 +65,11 @@ impl Tool {
             Self::Browser => "analyze_browser",
             Self::Advisories => "analyze_advisories",
             Self::SqlSource => "review_python_sql",
+            Self::JsSource => "review_javascript_sql",
+            Self::TsSource => "review_typescript_sql",
+            Self::TsxSource => "review_tsx_sql",
+            Self::JavaSource => "review_java_sql",
+            Self::PhpSource => "review_php_sql",
             Self::Indicators => "summarize_indicators",
         }
     }
@@ -75,6 +90,13 @@ impl Tool {
             }
             Self::SqlSource => {
                 "Review local Python source syntax for candidate SQL construction sites. Does not execute, import, trace or reproduce source. Findings are not proof of SQL injection."
+            }
+            Self::JsSource
+            | Self::TsSource
+            | Self::TsxSource
+            | Self::JavaSource
+            | Self::PhpSource => {
+                "Review explicitly supplied source syntax for candidate SQL-style calls. Does not execute, import, trace or reproduce source; no data-flow or exploitability verdict."
             }
             Self::Indicators => {
                 "Count unique syntactically recognized IP, ASCII domain and SHA-256 indicators in the supplied text; no lookup or indicator values in the result."
@@ -104,6 +126,15 @@ impl Tool {
                 key: "source",
                 bytes: MAX_SOURCE_BYTES,
                 description: "Explicitly supplied, redacted Python source text; at most 256 KiB. Not a filename or command.",
+            }),
+            Self::JsSource
+            | Self::TsSource
+            | Self::TsxSource
+            | Self::JavaSource
+            | Self::PhpSource => Some(Input {
+                key: "source",
+                bytes: MAX_SOURCE_BYTES,
+                description: "Explicitly supplied redacted source text in the language named by the tool; at most 256 KiB. Not a path, command or target.",
             }),
             Self::Indicators => Some(Input {
                 key: "indicators",
@@ -153,6 +184,26 @@ impl Tool {
             Self::Browser => findings(crate::browser::analyze(text)?),
             Self::Advisories => findings(crate::advisory::analyze(text)?),
             Self::SqlSource => to_value(&crate::sql_review::review(text)?),
+            Self::JsSource => to_value(&crate::source_review::review(
+                crate::source_review::Language::JavaScript,
+                text,
+            )?),
+            Self::TsSource => to_value(&crate::source_review::review(
+                crate::source_review::Language::TypeScript,
+                text,
+            )?),
+            Self::TsxSource => to_value(&crate::source_review::review(
+                crate::source_review::Language::Tsx,
+                text,
+            )?),
+            Self::JavaSource => to_value(&crate::source_review::review(
+                crate::source_review::Language::Java,
+                text,
+            )?),
+            Self::PhpSource => to_value(&crate::source_review::review(
+                crate::source_review::Language::Php,
+                text,
+            )?),
             Self::Indicators => {
                 // Syntactic normalization only; DO NOT serialize the normalized
                 // values because even a valid-looking token may contain secrets.
@@ -473,6 +524,11 @@ mod tests {
                 "analyze_browser",
                 "analyze_advisories",
                 "review_python_sql",
+                "review_javascript_sql",
+                "review_typescript_sql",
+                "review_tsx_sql",
+                "review_java_sql",
+                "review_php_sql",
                 "summarize_indicators"
             ]
         );
@@ -483,6 +539,44 @@ mod tests {
             payload["rules"].as_array().unwrap().len(),
             crate::catalog::RULES.len()
         );
+    }
+
+    #[test]
+    fn source_tools_use_explicit_language_and_do_not_copy_source() {
+        for (name, language, code) in [
+            (
+                "review_javascript_sql",
+                "javascript",
+                "db.query('SYNTHETIC_SOURCE_MARKER');",
+            ),
+            (
+                "review_typescript_sql",
+                "typescript",
+                "const value: string = db.query('SYNTHETIC_SOURCE_MARKER');",
+            ),
+            (
+                "review_tsx_sql",
+                "tsx",
+                "const value = <div>{db.query('SYNTHETIC_SOURCE_MARKER')}</div>;",
+            ),
+            (
+                "review_java_sql",
+                "java",
+                "class Fixture { void check() { db.executeQuery(\"SYNTHETIC_SOURCE_MARKER\"); } }",
+            ),
+            (
+                "review_php_sql",
+                "php",
+                "<?php $db->query('SYNTHETIC_SOURCE_MARKER');",
+            ),
+        ] {
+            let response = tool(name, json!({"source":code}));
+            let result = check_success(&response);
+            assert_eq!(result["language"], language);
+            assert_eq!(result["parse_complete"], true);
+            assert_eq!(result["inspected_calls"], 1);
+            assert!(!response.to_string().contains("SYNTHETIC_SOURCE_MARKER"));
+        }
     }
 
     #[test]

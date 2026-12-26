@@ -22,6 +22,7 @@ pub mod receipt;
 pub mod report;
 pub mod scope;
 pub mod snapshot;
+pub mod source_review;
 pub mod sql_review;
 pub mod verification;
 

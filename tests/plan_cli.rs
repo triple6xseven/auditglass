@@ -580,7 +580,12 @@ fn mcp_cli_negotiates_and_lists_only_compiled_offline_string_review_tools() {
             "analyze_browser",
             "analyze_headers",
             "catalog",
+            "review_java_sql",
+            "review_javascript_sql",
+            "review_php_sql",
             "review_python_sql",
+            "review_tsx_sql",
+            "review_typescript_sql",
             "summarize_indicators",
         ]
     );
@@ -594,7 +599,12 @@ fn mcp_cli_negotiates_and_lists_only_compiled_offline_string_review_tools() {
         let expected = match tool["name"].as_str().unwrap() {
             "analyze_advisories" | "analyze_browser" => Some("inventory"),
             "analyze_headers" => Some("headers"),
-            "review_python_sql" => Some("source"),
+            "review_python_sql"
+            | "review_java_sql"
+            | "review_javascript_sql"
+            | "review_php_sql"
+            | "review_tsx_sql"
+            | "review_typescript_sql" => Some("source"),
             "summarize_indicators" => Some("indicators"),
             "catalog" => None,
             _ => unreachable!(),

@@ -224,3 +224,31 @@ rule IDs; inconsistent derived fields are rejected, and raw URLs,
 paths, server text and credential values are not exported. A matched
 diagnostic set is not proof of application security. This architecture is
 a repeatable local QA/regression engine, not a general attack planner.
+
+## ADR 12 — Polyglot local candidate source review
+
+The observed training stacks include JavaScript/TypeScript (Juice Shop),
+Java (WebGoat), and PHP (DVWA). Extend the existing Python syntax-review
+contract with language-specific Tree-sitter grammars and one shared
+bounded parser/traversal. The closed adapters classify candidate SQL-style
+call syntax only: literal, inline construction, apparent binding where
+appropriate, and unresolved expressions. They do not execute or import
+source, traverse directories, infer runtime types or taint paths, or
+assert SQL injection. Invalid/incomplete parsing and traversals fail closed,
+and only static descriptions/positions leave the analyzer. The same
+pure core serves the local CLI, desktop and closed MCP adapters.
+
+Grammar sources: [JavaScript](https://github.com/tree-sitter/tree-sitter-javascript),
+[TypeScript/TSX](https://github.com/tree-sitter/tree-sitter-typescript),
+[Java](https://github.com/tree-sitter/tree-sitter-java),
+[PHP](https://github.com/tree-sitter/tree-sitter-php). All are pinned in
+dependency lockfiles; existing Python path remains compatible.
+
+Raw lexical-density admission in the new source-review path counts
+word runs, punctuation and newlines even inside comments or strings;
+it rejects inputs over 250,000 units before AST allocation. A separate
+parser callback cap bounds typical parser work. These are conservative
+resource proxies, not guarantees of a hard memory ceiling. Dense/minified
+valid source may require review in smaller source units; rejection is
+never an empty/clean report. The legacy direct Python sql-review command
+retains its previous admission and parser behavior.

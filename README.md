@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.10.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.11.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only). No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -328,3 +328,32 @@ header coverage is a separate outcome, not a passing grade. CLI exit 0
 means all diagnostic checks matched without a known incomplete marker,
 1 means mismatch/partial/error or output failure, 2 means invalid input
 or missing authorization.
+
+## Source Review (v0.11)
+
+The native Source Review screen, CLI, and additional MCP tools use
+Tree-sitter syntax trees for explicitly supplied Python, JavaScript,
+TypeScript, TSX, Java and PHP source. Select the language; the PHP input
+must contain an opening PHP tag. No code is executed, imported,
+resolved, compiled or sent anywhere by the analyzer.
+
+```text
+auditglass source-review --language javascript --source app.js
+auditglass source-review --language typescript --source app.ts
+auditglass source-review --language java --source Service.java
+auditglass source-review --language php --source app.php
+```
+
+The analyzer identifies selected SQL-style call sites and classifies
+direct literal arguments, inline assembly/interpolation, apparent separate
+binding arguments (where the syntactic contract is recognized), or unresolved
+expressions. It cannot infer receiver type, runtime data flow, actual SQL
+semantics, driver binding, vulnerability or exploitability. Complete
+syntax parsing is not complete data-flow or security coverage. Syntax
+errors/limits reject the partial analysis. Reports contain only static
+descriptions and 1-based line and UTF-8 byte column, not source strings.
+
+The original `sql-review` Python command remains compatible. MCP now
+exposes five additional read-only language-specific source review tools,
+using the same core with a smaller 256 KiB text limit and bounded output.
+No MCP tool opens a filename, runs a command or contacts a target.

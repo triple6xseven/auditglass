@@ -5,7 +5,7 @@ use auditglass::{
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
-    receipt, report, scope, snapshot, sql_review,
+    receipt, report, scope, snapshot, source_review, sql_review,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -13,7 +13,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.10 — local defensive web evidence analysis\n",
+    "AuditGlass 0.11 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -21,6 +21,7 @@ const HELP: &str = concat!(
     "  auditglass assets --inventory FILE [--asset LABEL] [--port PORT] [--transport tcp|udp] [--product TEXT] [--observed-after UNIX_SECONDS] [--output FILE]\n",
     "  auditglass assets-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass catalog [--output FILE]\n",
+    "  auditglass source-review --language python|javascript|typescript|tsx|java|php --source FILE [--output FILE]\n",
     "  auditglass sql-review --source PYTHON_FILE [--output FILE]\n",
     "  auditglass references --metadata CSV --cves CVE_LIST [--output FILE]\n",
     "  auditglass plan --case CASE --profile web|code|inventory|full [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--source FILE] [--metadata CSV] [--cves CVE_LIST] [--assets FILE] [--output FILE]\n",
@@ -87,6 +88,18 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
             let path = required_file(&mut opts, "--input")?;
             let source = artifact::read_exact(&path, config::MAX_CONFIG_BYTES)?;
             let result = config::parse(format, &source)?;
+            (json(&result)?, take_path(&mut opts, "--output"), 0)
+        }
+        Some("source-review") => {
+            let mut opts = options(args, &["--language", "--source", "--output"])?;
+            let name = take_text(&mut opts, "--language")?.ok_or("missing source language")?;
+            let language = source_review::Language::ALL
+                .into_iter()
+                .find(|f| f.name() == name)
+                .ok_or("unsupported source language")?;
+            let path = required_file(&mut opts, "--source")?;
+            let source = artifact::read_exact(&path, source_review::MAX_SOURCE_BYTES)?;
+            let result = source_review::review(language, &source)?;
             (json(&result)?, take_path(&mut opts, "--output"), 0)
         }
         Some("case-build") => {

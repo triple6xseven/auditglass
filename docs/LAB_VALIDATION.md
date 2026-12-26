@@ -71,3 +71,32 @@ matched HTTP 200 in 8 ms and the exact three earlier diagnostic rule IDs.
 The report contained no missing or unexpected rules and no partial,
 error or cancelled check. The listener was shut down. These are repeatable
 diagnostic checks, not passed Juice Shop challenges.
+
+## 0.11 — local source-review witnesses and resource controls
+
+The six selected grammars were independently exercised with exact positive
+and negative syntax controls (40 candidate observations from six neutral
+fixtures). Those fixtures were never executed. The same candidate syntax
+can appear in unrelated APIs; receiver identity, driver semantics and
+tainted data flow are not established by these checks.
+
+Real-file witnesses, reviewed locally from explicitly selected source only:
+
+- Our own `extension/panel.js` and `extension/collector.js`: both parse
+  completed, neither contained a recognized SQL-style candidate call.
+- Official [WebGoat v2023.8 bootstrap Java source](https://github.com/WebGoat/WebGoat/blob/5357a65e054976cd7d79b81ef3906ded050ed921/src/main/java/org/owasp/webgoat/server/StartWebGoat.java),
+  2,387 bytes: parse completed, zero selected JDBC-style candidates.
+- Official [DVWA common PHP helper](https://github.com/digininja/DVWA/blob/5c41a21910ff71d9aabfa356193c2fb9af035661/dvwa/includes/dvwaPage.inc.php),
+  24,376 bytes: parse completed, two candidate observations (one inline
+  construction, one unresolved expression). Neither is a confirmed flaw.
+
+The independent resource witness used identical neutral data and Linux
+debug CLI builds. Before density admission, a syntactically valid but
+extremely dense 2 MiB file was rejected after tree allocation in roughly
+3.20 s with peak RSS 357,992 KiB. After the new preflight, the same input
+was explicitly rejected before parsing in 3.5 ms with peak RSS 11,392 KiB
+(one run each, not a hardware-independent performance guarantee). A
+neutral 2 MiB file still parsed fully: three-run median 48.1 to 53.8 ms,
+peak RSS unchanged at 11,392 KiB; normalized output byte-identical.
+This is a deliberate resource-versus-coverage tradeoff: dense input
+must be split into smaller source units, not interpreted as clean.
