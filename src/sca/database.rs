@@ -72,6 +72,7 @@ fn visit_text(
     text: &str,
     stats: &mut DatabaseStats,
     bounds: Bounds,
+    fingerprint: &mut Option<Sha256>,
     on_record: &mut impl FnMut(&Value) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let available = remaining_file_bytes(stats, bounds)?;
@@ -88,6 +89,10 @@ fn visit_text(
     };
     if count > bounds.records - stats.records {
         return Err("advisory database record limit exceeded");
+    }
+    if let Some(hash) = fingerprint {
+        hash.update((text.len() as u64).to_be_bytes());
+        hash.update(text.as_bytes());
     }
     stats.files += 1;
     stats.bytes += text.len() as u64;
@@ -111,16 +116,18 @@ fn visit_file(
     path: &Path,
     stats: &mut DatabaseStats,
     bounds: Bounds,
+    fingerprint: &mut Option<Sha256>,
     on_record: &mut impl FnMut(&Value) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let text = artifact::read_exact(path, remaining_file_bytes(stats, bounds)?)?;
-    visit_text(&text, stats, bounds, on_record)
+    visit_text(&text, stats, bounds, fingerprint, on_record)
 }
 
 fn visit_directory(
     path: &Path,
     stats: &mut DatabaseStats,
     bounds: Bounds,
+    fingerprint: &mut Option<Sha256>,
     on_record: &mut impl FnMut(&Value) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let mut names = Vec::new();
@@ -156,7 +163,7 @@ fn visit_directory(
     }
     names.sort_unstable();
     for name in names {
-        visit_file(&path.join(name), stats, bounds, on_record)?;
+        visit_file(&path.join(name), stats, bounds, fingerprint, on_record)?;
     }
     Ok(())
 }
@@ -175,6 +182,7 @@ fn visit_zip(
     path: &Path,
     stats: &mut DatabaseStats,
     bounds: Bounds,
+    fingerprint: &mut Option<Sha256>,
     on_record: &mut impl FnMut(&Value) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     artifact::validate_path(path)?;
@@ -265,7 +273,7 @@ fn visit_zip(
         // no decompressed path or extracted contents written to disk.
         scope::validate_text_bytes(&bytes, max_bytes)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| "advisory member is not UTF-8 text")?;
-        visit_text(text, stats, bounds, on_record)?;
+        visit_text(text, stats, bounds, fingerprint, on_record)?;
     }
     if stats.files == 0 {
         return Err("advisory archive contains no JSON files");
@@ -273,27 +281,47 @@ fn visit_zip(
     Ok(())
 }
 
-fn visit_bounded(
+fn visit_bounded_fingerprinted(
     path: &Path,
     bounds: Bounds,
+    fingerprint_enabled: bool,
     mut on_record: impl FnMut(&Value) -> Result<(), &'static str>,
-) -> Result<DatabaseStats, &'static str> {
+) -> Result<(DatabaseStats, String), &'static str> {
     artifact::validate_path(path)?;
     let metadata =
         fs::symlink_metadata(path).map_err(|_| "cannot inspect selected advisory database")?;
     let mut stats = DatabaseStats::default();
+    let mut fingerprint = fingerprint_enabled.then(|| {
+        let mut hash = Sha256::new();
+        hash.update(b"auditglass-osv-admitted-json-v1\0");
+        hash
+    });
     if metadata.is_file() {
         if is_zip_path(path) {
-            visit_zip(path, &mut stats, bounds, &mut on_record)?;
+            visit_zip(path, &mut stats, bounds, &mut fingerprint, &mut on_record)?;
         } else {
-            visit_file(path, &mut stats, bounds, &mut on_record)?;
+            visit_file(path, &mut stats, bounds, &mut fingerprint, &mut on_record)?;
         }
     } else if metadata.is_dir() {
-        visit_directory(path, &mut stats, bounds, &mut on_record)?;
+        visit_directory(path, &mut stats, bounds, &mut fingerprint, &mut on_record)?;
     } else {
         return Err("advisory database is not a regular file or directory");
     }
-    Ok(stats)
+    Ok((
+        stats,
+        fingerprint
+            .map(|hash| format!("{:x}", hash.finalize()))
+            .unwrap_or_default(),
+    ))
+}
+
+#[cfg(test)]
+fn visit_bounded(
+    path: &Path,
+    bounds: Bounds,
+    on_record: impl FnMut(&Value) -> Result<(), &'static str>,
+) -> Result<DatabaseStats, &'static str> {
+    visit_bounded_fingerprinted(path, bounds, false, on_record).map(|(stats, _)| stats)
 }
 
 /// Visit each candidate record once. Files and member bodies are not retained
@@ -302,11 +330,23 @@ fn visit_bounded(
 /// JSON bytes (uncompressed for ZIP), not unrelated files or archive metadata.
 /// A callback error, bad file, malformed JSON or exceeded bound aborts the
 /// whole report; callers must not publish the preceding partial observations.
+#[cfg(test)]
 pub(super) fn visit(
     path: &Path,
     on_record: impl FnMut(&Value) -> Result<(), &'static str>,
 ) -> Result<DatabaseStats, &'static str> {
     visit_bounded(path, BOUNDS, on_record)
+}
+
+/// Hash the actual admitted UTF-8 JSON texts, not archive filenames or a
+/// second read of mutable inputs. Framing preserves boundaries and order.
+/// This is an evidence-stream digest, not a ZIP checksum.
+pub(super) fn visit_fingerprinted(
+    path: &Path,
+    fingerprint_enabled: bool,
+    on_record: impl FnMut(&Value) -> Result<(), &'static str>,
+) -> Result<(DatabaseStats, String), &'static str> {
+    visit_bounded_fingerprinted(path, BOUNDS, fingerprint_enabled, on_record)
 }
 
 #[cfg(test)]

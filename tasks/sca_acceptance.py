@@ -7,6 +7,7 @@ The OSV range fixtures follow the event definitions at
 https://ossf.github.io/osv-schema/#affectedrangesevents-fields.
 """
 
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -279,6 +280,40 @@ def main():
         require(patched_report["unknown_lock_records"] == array_report["unknown_lock_records"]
                 and patched_report["unsupported_checks"] == array_report["unsupported_checks"],
                 "Unknown coverage disappeared after version-only changes")
+
+        # The paired CLI report must be derived from the exact same admitted
+        # JSON bytes that were evaluated, not a second file read or file name.
+        command = [str(exe), "sca-retest", "--case", CASE, "--before", str(before),
+                   "--after", str(after), "--osv", str(archive)]
+        run = subprocess.run(command, capture_output=True, timeout=30)
+        require(run.returncode == 0 and MARKER.encode() not in run.stdout + run.stderr,
+                "Packaged paired retest failed or leaked raw evidence")
+        paired = json.loads(run.stdout)
+        digest = hashlib.sha256(b"auditglass-osv-admitted-json-v1\0")
+        for _, payload in reversed(entries):
+            digest.update(len(payload).to_bytes(8, "big"))
+            digest.update(payload)
+        require(paired["before_lock_sha256"] == hashlib.sha256(before.read_bytes()).hexdigest()
+                and paired["after_lock_sha256"] == hashlib.sha256(after.read_bytes()).hexdigest()
+                and paired["advisory_stream_sha256"] == digest.hexdigest(),
+                "Paired evidence fingerprints differ from independent reference")
+        require(paired["before"] == zip_report and paired["after"] == patched_report
+                and paired["not_observed_after"] == 5 and paired["added_matches"] == 0
+                and paired["retained_matches"] == 0
+                and paired["selected_ecosystem_data_present"]
+                and paired["lock_bytes_changed"], "Paired retest did not preserve the two audited reports")
+        # No matches is not the same as absent selected-ecosystem data.
+        wrong = root / "wrong-feed.json"
+        wrong.write_bytes(encoded(advisory(AD_OTHER, CORE, versions=["1.2.3"], ecosystem="PyPI")))
+        other = root / "unrelated-feed.json"
+        other.write_bytes(encoded(advisory(AD_OTHER, "unrelated-fixture", versions=["1.2.3"])))
+        for feed, present in [(wrong, False), (other, True)]:
+            run = subprocess.run(command[:-1] + [str(feed)], capture_output=True, timeout=30)
+            require(run.returncode == 0, "Retest zero-match coverage control failed")
+            pair = json.loads(run.stdout)
+            require(pair["selected_ecosystem_data_present"] == present
+                    and pair["not_observed_after"] == 0 and pair["added_matches"] == 0,
+                    "Retest conflated unavailable ecosystem coverage and unrelated data")
 
         # A malformed database must not silently become an empty clean report.
         malformed = root / "malformed.json"

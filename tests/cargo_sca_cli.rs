@@ -121,6 +121,7 @@ fn cargo_matches_ecosystem_and_known_range_then_rechecks_fixed_version() {
 
     // Identical local dataset, only the registered locked version changes.
     // These are candidate advisory matches, not a proof of runtime safety.
+    dir.put("Before.lock", lock("1.1.0+build"));
     dir.put("Cargo.lock", lock("1.2.0"));
     let after = dir.result();
     assert_eq!(after["matched_packages"], 0);
@@ -134,6 +135,31 @@ fn cargo_matches_ecosystem_and_known_range_then_rechecks_fixed_version() {
         before["unknown_lock_records"]
     );
     assert_eq!(after["unsupported_checks"], 1);
+    let paired = Command::new(env!("CARGO_BIN_EXE_auditglass"))
+        .args([
+            "sca-retest",
+            "--case",
+            "case-lab",
+            "--ecosystem",
+            "cargo",
+            "--before",
+            "Before.lock",
+            "--after",
+            "Cargo.lock",
+            "--osv",
+            "osv.json",
+        ])
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    assert!(paired.status.success());
+    let pair: Value = serde_json::from_slice(&paired.stdout).unwrap();
+    assert_eq!(pair["before"], before);
+    assert_eq!(pair["after"], after);
+    assert_eq!(pair["not_observed_after"], 3);
+    assert_eq!(pair["added_matches"], 0);
+    assert_eq!(pair["selected_ecosystem_data_present"], true);
+    assert_eq!(pair["selected_ecosystem_advisories"], 4);
 }
 
 #[test]

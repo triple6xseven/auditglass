@@ -4,6 +4,7 @@
 use crate::{artifact, scope};
 use semver::Version;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -14,6 +15,8 @@ mod cargo_inventory;
 mod database;
 mod inventory;
 mod osv;
+mod retest;
+pub use retest::{RetestReport, retest};
 
 pub const MAX_LOCK_BYTES: usize = 16 * 1024 * 1024;
 // Pair count alone cannot bound work when each range has thousands of events.
@@ -238,8 +241,30 @@ pub fn audit_for(
     lock_path: &Path,
     database_path: &Path,
 ) -> Result<Report, &'static str> {
+    scan(ecosystem, case_id, lock_path, database_path, false).map(|scan| scan.report)
+}
+
+struct Scan {
+    report: Report,
+    lock_sha256: String,
+    advisory_stream_sha256: String,
+    selected_advisories: usize,
+}
+
+fn scan(
+    ecosystem: Ecosystem,
+    case_id: &str,
+    lock_path: &Path,
+    database_path: &Path,
+    fingerprint_enabled: bool,
+) -> Result<Scan, &'static str> {
     scope::validate_case_id(case_id)?;
     let lock = artifact::read_exact(lock_path, MAX_LOCK_BYTES)?;
+    let lock_sha256 = if fingerprint_enabled {
+        format!("{:x}", Sha256::digest(lock.as_bytes()))
+    } else {
+        String::new()
+    };
     let inventory = match ecosystem {
         Ecosystem::Npm => inventory::parse(&lock)?,
         Ecosystem::Cargo => cargo_inventory::parse(&lock)?,
@@ -261,7 +286,7 @@ pub fn audit_for(
     let (mut invalid, mut duplicate, mut withdrawn, mut relevant, mut unsupported) =
         (0, 0, 0, 0, 0);
     let mut findings = BTreeMap::<(String, String, String), Finding>::new();
-    let stats = database::visit(database_path, |v| {
+    let visit = |v: &serde_json::Value| {
         let advisory = match osv::parse_for(v, ecosystem) {
             Ok(a) => a,
             Err(_) => {
@@ -362,7 +387,9 @@ pub fn audit_for(
             (false, is_relevant, advisory_unsupported, selected),
         );
         Ok(())
-    })?;
+    };
+    let (stats, advisory_stream_sha256) =
+        database::visit_fingerprinted(database_path, fingerprint_enabled, visit)?;
     // A duplicated advisory identity is ambiguous, not an authoritative
     // update. Drop its matches independent of input order and report count.
     findings.retain(|(_, _, id), _| !duplicates.contains(id));
@@ -375,7 +402,7 @@ pub fn audit_for(
         .values()
         .filter(|row| row.informational.is_some())
         .count();
-    Ok(Report {
+    let report = Report {
         schema: if ecosystem.is_npm() { 1 } else { 2 },
         ecosystem,
         selected_ecosystem_advisories: (!ecosystem.is_npm()).then_some(selected_advisories),
@@ -400,6 +427,12 @@ pub fn audit_for(
                 "Matches use supplied crates.io advisory metadata and explicitly declared Cargo.lock registry versions. Public crate names follow OSV case and dash/underscore equivalence; build metadata does not distinguish registry versions. Source replacement, checksum contents, actual installation, features, dependency kind, runtime reachability and database freshness are not verified. Local, Git, other registry and ambiguous identities remain unknown; duplicate advisory IDs are excluded. Explicit informational RustSec categories are reported separately; absent/conflicting categories are unclassified, not confirmed vulnerabilities. Zero selected-ecosystem records means missing coverage; no matches do not establish safety."
             }
         },
+    };
+    Ok(Scan {
+        report,
+        lock_sha256,
+        advisory_stream_sha256,
+        selected_advisories,
     })
 }
 

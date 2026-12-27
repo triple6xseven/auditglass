@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const HELP: &str = concat!(
-    "AuditGlass 0.16 — local defensive web evidence analysis\n",
+    "AuditGlass 0.18 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
@@ -34,6 +34,7 @@ const HELP: &str = concat!(
     "  auditglass review-run --case CASE [--map FILE] [--reuse RUN] --input ID source|config FORMAT ROUTE|- FILE ... [--output FILE]\n",
     "  auditglass review-bundle --run FILE [--output FILE]\n",
     "  auditglass sca --case CASE [--ecosystem npm|cargo] --lock FILE --osv FILE_OR_DIRECTORY [--output FILE]\n",
+    "  auditglass sca-retest --case CASE [--ecosystem npm|cargo] --before LOCK --after LOCK --osv FILE_OR_DIRECTORY [--output FILE]\n",
     "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
@@ -279,6 +280,33 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
                 .map(|value| evidence_file(Some(value)))
                 .transpose()?;
             let result = sca::audit_for(ecosystem, &case, &lock, &database)?;
+            (json(&result)?, output, 0)
+        }
+        Some("sca-retest") => {
+            let mut opts = options(
+                args,
+                &[
+                    "--case",
+                    "--ecosystem",
+                    "--before",
+                    "--after",
+                    "--osv",
+                    "--output",
+                ],
+            )?;
+            let ecosystem = match take_text(&mut opts, "--ecosystem")? {
+                Some(name) => sca::Ecosystem::from_cli(&name).ok_or("unsupported SCA ecosystem")?,
+                None => sca::Ecosystem::Npm,
+            };
+            let case = evidence_id(opts.remove("--case"))?;
+            let before = evidence_file(opts.remove("--before"))?;
+            let after = evidence_file(opts.remove("--after"))?;
+            let database = evidence_file(opts.remove("--osv"))?;
+            let output = opts
+                .remove("--output")
+                .map(|value| evidence_file(Some(value)))
+                .transpose()?;
+            let result = sca::retest(ecosystem, &case, &before, &after, &database)?;
             (json(&result)?, output, 0)
         }
         Some("review-run") => {

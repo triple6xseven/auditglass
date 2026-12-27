@@ -1,5 +1,5 @@
 # AuditGlass
-**v0.17.0 — local-first defensive web review and investigation evidence, written in Rust.**
+**v0.18.0 — local-first defensive web review and investigation evidence, written in Rust.**
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
@@ -529,3 +529,26 @@ SemVer identity/ranges; other ecosystem/Git evidence is not silently
 converted. No package is downloaded or executed by this audit. Result
 size and evaluation work are bounded, and withdrawn duplicates are
 excluded. See [the real lockfile validation](docs/LAB_VALIDATION.md#017--cargo-lockfile-advisory-validation).
+
+
+### Paired dependency retest (v0.18)
+
+Run the same admitted OSV data against two local lockfiles:
+```sh
+auditglass sca-retest --case APP --before before-lock.json --after after-lock.json --osv osv-npm.zip --output retest.json
+auditglass sca-retest --case RUST --ecosystem cargo --before before-Cargo.lock --after after-Cargo.lock --osv osv-crates-io.zip
+```
+
+The independent report includes both legacy audit results, observed match counts,
+the exact SHA-256 of each consumed lockfile, selected-ecosystem advisory count,
+and an admitted JSON stream digest. That digest is SHA-256 of ASCII
+`auditglass-osv-admitted-json-v1` followed by NUL, then each admitted JSON
+text's unsigned 64-bit big-endian byte length and exact UTF-8 bytes in visit
+order. It is not the archive checksum. Both bounded passes must produce the
+same digest and database counts; otherwise no retest is emitted. Identical
+counts or filenames alone cannot establish equal input. The report retains
+unknown lock records and unsupported checks separately for both sides;
+positive selected-ecosystem data only establishes that at least one active
+record exists, not complete coverage. Disappeared rows are not proof of
+remediation. The ordinary `sca` JSON remains unchanged; ordinary scans
+do not compute these receipts.
