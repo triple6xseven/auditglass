@@ -6,7 +6,7 @@ use auditglass::{
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
-    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review, web_evidence,
+    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review, web_evidence, web_evidence_diff,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -18,6 +18,7 @@ const HELP: &str = concat!(
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass web-evidence --case CASE [--capture ID FILE | --missing ID]... [--output FILE]\n",
+    "  auditglass web-evidence-compare --before FILE --after FILE [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
     "  auditglass verify --report FILE --sha256 HASH [--output FILE]\n",
     "  auditglass assets --inventory FILE [--asset LABEL] [--port PORT] [--transport tcp|udp] [--product TEXT] [--observed-after UNIX_SECONDS] [--output FILE]\n",
@@ -563,6 +564,12 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
         Some("web-evidence") => {
             let (report, output) = web_evidence_args(args)?;
             (json(&report)?, output, 0)
+        }
+        Some("web-evidence-compare") => {
+            let mut opts = options(args, &["--before", "--after", "--output"])?;
+            let before = artifact::read_exact(&required_file(&mut opts, "--before")?, web_evidence_diff::MAX_REPORT_BYTES)?;
+            let after = artifact::read_exact(&required_file(&mut opts, "--after")?, web_evidence_diff::MAX_REPORT_BYTES)?;
+            (json(&web_evidence_diff::compare(&before, &after)?)?, take_path(&mut opts, "--output"), 0)
         }
         Some("compare") => {
             let mut opts = options(args, &["--before", "--after", "--output"])?;
