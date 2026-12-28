@@ -113,7 +113,8 @@ pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static s
     }
     let mut captures = Vec::with_capacity(inputs.len());
     for input in inputs {
-        let (status, findings, http_status, http_status_source) = if let Some(text) = input.headers {
+        let (status, findings, http_status, http_status_source) = if let Some(text) = input.headers
+        {
             let mut findings = headers::analyze(text)?;
             findings.sort_by_key(|finding| finding.id);
             let status = if findings.iter().any(|finding| coverage_marker(finding.id)) {
@@ -234,7 +235,11 @@ mod tests {
         let raw = "HTTP/1.1 403 PRIVATE-REASON\r\nContent-Type: application/json\r\n\r\n";
         let report = analyze(
             "CASE",
-            &[input("A", Some(raw)), input("B", Some(CAPTURE)), input("C", None)],
+            &[
+                input("A", Some(raw)),
+                input("B", Some(CAPTURE)),
+                input("C", None),
+            ],
         )
         .unwrap();
         let a = &report.captures[0];
@@ -252,7 +257,11 @@ mod tests {
             (c.http_status, c.http_status_source),
             (None, StatusSource::NotSupplied)
         );
-        assert!(!serde_json::to_string(&report).unwrap().contains("PRIVATE-REASON"));
+        assert!(
+            !serde_json::to_string(&report)
+                .unwrap()
+                .contains("PRIVATE-REASON")
+        );
     }
 
     #[test]
