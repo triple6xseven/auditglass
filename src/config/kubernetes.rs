@@ -399,7 +399,10 @@ fn inspect_pod(
             }
             if root.missing()
                 || seccomp.is_some_and(|profile| {
-                    !matches!(profile, "Unconfined" | "RuntimeDefault" | "Localhost" | "OCI")
+                    !matches!(
+                        profile,
+                        "Unconfined" | "RuntimeDefault" | "Localhost" | "OCI"
+                    )
                 })
             {
                 // One uncertainty event per container with incomplete
