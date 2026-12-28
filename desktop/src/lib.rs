@@ -10,6 +10,7 @@ pub mod crawler;
 pub mod crawler_view;
 pub mod forms;
 mod html_navigation;
+pub mod icon;
 pub mod import_view;
 pub mod lab_view;
 pub mod live;
