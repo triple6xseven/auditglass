@@ -28,6 +28,7 @@ pub mod snapshot;
 pub mod source_review;
 pub mod sql_review;
 pub mod verification;
+pub mod web_evidence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
