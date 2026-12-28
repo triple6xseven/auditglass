@@ -86,7 +86,7 @@ pub fn rgba() -> Vec<u8> {
                 }
             }
             for sum in rgb {
-                pixels.push(if opaque == 0 { 0 } else { (sum / opaque) as u8 });
+                pixels.push(sum.checked_div(opaque).unwrap_or(0) as u8);
             }
             pixels.push((opaque * 255 / 16) as u8);
         }
@@ -112,8 +112,8 @@ mod tests {
         assert_eq!((icon.width, icon.height), (64, 64));
         assert_eq!(icon.rgba.len(), SIZE * SIZE * 4);
         assert_eq!(&icon.rgba[..4], &[0, 0, 0, 0]);
-        assert!(icon.rgba.chunks_exact(4).any(|p| p == [100, 226, 249, 255]));
-        assert!(icon.rgba.chunks_exact(4).any(|p| p == [53, 134, 233, 255]));
+        assert!(icon.rgba.as_chunks::<4>().0.contains(&[100, 226, 249, 255]));
+        assert!(icon.rgba.as_chunks::<4>().0.contains(&[53, 134, 233, 255]));
         assert_eq!(icon.rgba, rgba());
     }
 }
