@@ -27,3 +27,20 @@ are not established by this report.
 
 This component requires no access to the application source. It is an
 analysis/reporting component rather than an autonomous intrusion agent.
+
+## Compare two supplied evidence reports
+
+```text
+auditglass web-evidence-compare --before previous.json --after current.json --output comparison.json
+```
+
+This accepts schema-2 web-evidence reports of one matching case. It compares
+observed rule IDs by capture label, not a global count; status codes are
+comparable only from the same supported provenance class (raw status line
+or projection claim). Missing, absent or limited opposite capture evidence
+prevents a one-sided observation from being treated as an ordinary delta.
+`before_only` and `after_only` describe observations, not fixes or regressions.
+For example, a response can change from HTML to JSON, making a document rule
+no longer applicable without a security control being added. Report source
+identity and equivalent request conditions are not established. No network
+requests, target discovery or exploitability assessment is performed.

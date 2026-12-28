@@ -3,7 +3,7 @@
 //! assessment. Capture labels are operator claims, never network identities.
 
 use crate::{Finding, headers, scope};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_CAPTURES: usize = 32;
@@ -14,7 +14,7 @@ pub struct Input<'a> {
     pub headers: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     ReviewedCapture,
@@ -22,7 +22,7 @@ pub enum Status {
     NotSupplied,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StatusSource {
     RawStatusLine,

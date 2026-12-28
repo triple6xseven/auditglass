@@ -153,3 +153,57 @@ fn response_status_provenance_is_explicit_and_never_guesses_200() {
     }
     assert!(!String::from_utf8_lossy(&result.stdout).contains("REASON_CANARY"));
 }
+
+#[test]
+fn paired_cli_keeps_capture_identity_and_does_not_claim_a_fix() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("html.txt"),
+        "HTTP/1.1 200\nContent-Type: text/html\n\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("json.txt"),
+        "HTTP/1.1 200\nContent-Type: application/json\n\n",
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .run(&["--capture", "A", "html.txt", "--output", "before.json"])
+            .status
+            .success()
+    );
+    assert!(
+        fixture
+            .run(&["--capture", "A", "json.txt", "--output", "after.json"])
+            .status
+            .success()
+    );
+    let result = Command::new(env!("CARGO_BIN_EXE_auditglass"))
+        .args([
+            "web-evidence-compare",
+            "--before",
+            "before.json",
+            "--after",
+            "after.json",
+        ])
+        .current_dir(&fixture.0)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["captures"][0]["http_comparison"], "same_code");
+    let rule = report["captures"][0]["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "doc.csp")
+        .unwrap();
+    assert_eq!(rule["kind"], "before_only");
+    assert!(
+        report["limitations"]
+            .as_str()
+            .unwrap()
+            .contains("do not establish remediation")
+    );
+}
