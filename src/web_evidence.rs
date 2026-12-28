@@ -22,10 +22,22 @@ pub enum Status {
     NotSupplied,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusSource {
+    RawStatusLine,
+    ProjectionClaim,
+    LimitedProjection,
+    NotRecorded,
+    NotSupplied,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Capture {
     pub id: String,
     pub status: Status,
+    pub http_status: Option<u16>,
+    pub http_status_source: StatusSource,
     pub findings: Vec<Finding>,
 }
 
@@ -51,6 +63,37 @@ fn coverage_marker(id: &str) -> bool {
     id.starts_with("header.projection-") || matches!(id, "doc.type-unknown" | "cookie.unparsed")
 }
 
+// Only call after headers::analyze has accepted the capture. The existing
+// header review defaults to 200 for status-less blocks for its own purposes;
+// that default must not be exported as a recorded HTTP response code.
+fn explicit_status(text: &str) -> Option<u16> {
+    let (line, _) = text.split_once('\n')?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if !line.starts_with("HTTP/") {
+        return None;
+    }
+    line.split(' ').nth(1)?.parse().ok()
+}
+
+fn status_evidence(text: &str) -> Result<(Option<u16>, StatusSource), &'static str> {
+    if text.trim_start().starts_with('{') {
+        let projection = crate::header_projection::parse(text)?;
+        if projection.edited || projection.limited {
+            return Ok((None, StatusSource::LimitedProjection));
+        }
+        // The projection's synthetic status line represents a producer claim,
+        // not an independently observed protocol exchange.
+        return Ok((
+            explicit_status(&projection.header_text),
+            StatusSource::ProjectionClaim,
+        ));
+    }
+    match explicit_status(text) {
+        Some(status) => Ok((Some(status), StatusSource::RawStatusLine)),
+        None => Ok((None, StatusSource::NotRecorded)),
+    }
+}
+
 /// Count observed rules by distinct capture, never by vulnerability or host.
 /// No absent rule is interpreted as protection, even for a reviewed capture.
 pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static str> {
@@ -70,7 +113,7 @@ pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static s
     }
     let mut captures = Vec::with_capacity(inputs.len());
     for input in inputs {
-        let (status, findings) = if let Some(text) = input.headers {
+        let (status, findings, http_status, http_status_source) = if let Some(text) = input.headers {
             let mut findings = headers::analyze(text)?;
             findings.sort_by_key(|finding| finding.id);
             let status = if findings.iter().any(|finding| coverage_marker(finding.id)) {
@@ -78,13 +121,21 @@ pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static s
             } else {
                 Status::ReviewedCapture
             };
-            (status, findings)
+            let (http_status, source) = status_evidence(text)?;
+            (status, findings, http_status, source)
         } else {
-            (Status::NotSupplied, Vec::new())
+            (
+                Status::NotSupplied,
+                Vec::new(),
+                None,
+                StatusSource::NotSupplied,
+            )
         };
         captures.push(Capture {
             id: input.id.to_owned(),
             status,
+            http_status,
+            http_status_source,
             findings,
         });
     }
@@ -109,7 +160,7 @@ pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static s
         }
     }
     Ok(Report {
-        schema: 1,
+        schema: 2,
         case_id: case_id.to_owned(),
         reviewed_captures,
         limited_captures,
@@ -119,7 +170,7 @@ pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static s
             .into_iter()
             .map(|(id, captures)| Group { id, captures })
             .collect(),
-        limitations: "Operator-supplied response captures only. No target identity, authorization, coverage of the application, actual exploitability or remediation is established. Empty findings do not establish security.",
+        limitations: "Operator-supplied response captures only. No target identity, authorization, coverage of the application, actual exploitability or remediation is established. HTTP status is evidence from the supplied artifact, not proof of authorization or enforcement. Empty findings do not establish security.",
     })
 }
 
@@ -176,6 +227,56 @@ mod tests {
             input("B", Some(CAPTURE)),
         ];
         assert_eq!(report, analyze("CASE", &reversed).unwrap());
+    }
+
+    #[test]
+    fn response_status_never_uses_an_inferred_default() {
+        let raw = "HTTP/1.1 403 PRIVATE-REASON\r\nContent-Type: application/json\r\n\r\n";
+        let report = analyze(
+            "CASE",
+            &[input("A", Some(raw)), input("B", Some(CAPTURE)), input("C", None)],
+        )
+        .unwrap();
+        let a = &report.captures[0];
+        let b = &report.captures[1];
+        let c = &report.captures[2];
+        assert_eq!(
+            (a.http_status, a.http_status_source),
+            (Some(403), StatusSource::RawStatusLine)
+        );
+        assert_eq!(
+            (b.http_status, b.http_status_source),
+            (None, StatusSource::NotRecorded)
+        );
+        assert_eq!(
+            (c.http_status, c.http_status_source),
+            (None, StatusSource::NotSupplied)
+        );
+        assert!(!serde_json::to_string(&report).unwrap().contains("PRIVATE-REASON"));
+    }
+
+    #[test]
+    fn projected_status_is_a_claim_and_limited_projection_is_unassessed() {
+        let projection = serde_json::json!({"schema":1,"kind":"auditglass-header-projection","status":401,"limited":false,"edited":false,"fields":[]});
+        let original = projection.to_string();
+        let mut edited = projection;
+        edited["edited"] = serde_json::json!(true);
+        let edited = edited.to_string();
+        let report = analyze(
+            "CASE",
+            &[input("A", Some(&original)), input("B", Some(&edited))],
+        )
+        .unwrap();
+        assert_eq!(report.captures[0].http_status, Some(401));
+        assert_eq!(
+            report.captures[0].http_status_source,
+            StatusSource::ProjectionClaim
+        );
+        assert_eq!(report.captures[1].http_status, None);
+        assert_eq!(
+            report.captures[1].http_status_source,
+            StatusSource::LimitedProjection
+        );
     }
 
     #[test]

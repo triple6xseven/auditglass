@@ -15,7 +15,12 @@ per capture are admitted; missing evidence is explicit. Malformed captures
 reject the batch rather than silently dropping a record. Output is a new
 file only. The report retains existing sanitized header observations and
 coverage markers per capture, grouping the observed rule IDs by distinct
-capture labels. A group is not a vulnerability count. An empty set is not
+capture labels. Schema 2 adds an optional HTTP status and provenance for each
+capture: raw status line, unedited projection claim, limited projection,
+not recorded, or not supplied. A status-less capture never inherits an
+invented 200; an edited/limited projection has no assessed HTTP status.
+An observed 401/403 or 200 alone does not establish access control.
+A group is not a vulnerability count. An empty set is not
 proof of protection. Limited/redacted evidence and absent material remain
 separate. Authorization, capture provenance and actual service identity
 are not established by this report.

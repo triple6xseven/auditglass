@@ -105,3 +105,51 @@ fn malformed_and_duplicate_inputs_do_not_create_partial_output() {
     assert!(!result.status.success());
     assert_eq!(prior, fs::read(fixture.0.join("report.json")).unwrap());
 }
+
+#[test]
+fn response_status_provenance_is_explicit_and_never_guesses_200() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("raw.txt"),
+        "HTTP/1.1 403 REASON_CANARY\nContent-Type: application/json\n\n",
+    )
+    .unwrap();
+    fs::write(fixture.0.join("statusless.txt"), CAPTURE).unwrap();
+    let original = serde_json::json!({"schema":1,"kind":"auditglass-header-projection","status":401,"limited":false,"edited":false,"fields":[]});
+    fs::write(fixture.0.join("projection.json"), original.to_string()).unwrap();
+    let mut edited = original;
+    edited["limited"] = serde_json::json!(true);
+    fs::write(fixture.0.join("limited.json"), edited.to_string()).unwrap();
+    let result = fixture.run(&[
+        "--capture",
+        "A",
+        "raw.txt",
+        "--capture",
+        "B",
+        "statusless.txt",
+        "--capture",
+        "C",
+        "projection.json",
+        "--capture",
+        "D",
+        "limited.json",
+        "--missing",
+        "E",
+    ]);
+    assert!(result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["schema"], 2);
+    let captures = report["captures"].as_array().unwrap();
+    let expected = [
+        (serde_json::json!(403), "raw_status_line"),
+        (Value::Null, "not_recorded"),
+        (serde_json::json!(401), "projection_claim"),
+        (Value::Null, "limited_projection"),
+        (Value::Null, "not_supplied"),
+    ];
+    for (capture, (status, source)) in captures.iter().zip(expected) {
+        assert_eq!(capture["http_status"], status);
+        assert_eq!(capture["http_status_source"], source);
+    }
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("REASON_CANARY"));
+}
