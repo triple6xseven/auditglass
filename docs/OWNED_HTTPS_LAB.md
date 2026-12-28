@@ -9,7 +9,7 @@ domain. It is not production software or a vulnerability assessment.
 - Python 3 (tested with Python 3.12).
 - An existing OpenSSL command-line executable on PATH (with support for
   `openssl req -addext`).
-- No Python packages, Docker, database, external account, or system-wide
+- No Python packages, Docker, external database, external account, or system-wide
   certificate changes are required.
 
 ## Run it manually
@@ -22,7 +22,9 @@ python tasks/owned_https_lab.py serve
 
 The service prints its local HTTPS address, temporary certificate filename and
 two random synthetic reader/admin session tokens. The tokens are only for
-this local process. They are never stored in a source file or a test receipt.
+this local process and expire after 300 seconds. Restart the fixture for new
+tokens. The server stores only token digests; no tokens are written to source
+files or a test receipt.
 Use Ctrl+C to stop the server. Its temporary certificate and key are removed
 on normal shutdown. If port 8443 is occupied, use `serve --port 0` to select
 a free local port automatically.
@@ -39,6 +41,19 @@ disable certificate verification or install the fixture certificate globally.
 The server has a test DNS identity, `auditglass.test`, but no public DNS
 record or public hosting.
 
+## Protected application behavior
+
+The in-memory SQLite account store contains only two synthetic records. Its
+access is bound to the authenticated role and uses parameterized SQL. After
+initialization, SQLite's query-only mode is enabled. There is no network
+database listener, remote shell, SQL-command endpoint, or mutation API.
+
+The protected HTML account view renders ordinary punctuation as escaped text,
+with an enforcing CSP and no script dependencies. The JSON view returns only
+the account associated with the authenticated role. The fixture verifies
+both expected access and expected denial. Session revocation and expiry are
+tested through fixed local requests; no credentials are logged to the receipt.
+
 ## Repeatable defensive checks
 
 In a separate terminal, or instead of running the manual server:
@@ -48,9 +63,12 @@ python tasks/owned_https_lab.py verify --receipt lab-receipt.json --headers-out 
 ```
 
 This starts its own ephemeral loopback server and shuts it down after the
-checks. The receipt contains 18 fixed GET/HEAD contract results for three
-routes and three roles, expected and actual status, TLS version and protective
-header/content checks, and two local certificate identity/trust controls.
+checks. The receipt contains 24 fixed GET/HEAD contract results for four routes and
+three roles, expected and actual status, TLS version and protective
+header/content checks, four session lifecycle controls using a controlled
+clock, two read-only HTTP-method controls, one internal SQLite read-only
+contract, and two local certificate identity/trust controls. It includes a
+SHA-256 of the fixture source, not a signature or proof of authenticity.
 No credentials, source body, raw authorization header, or arbitrary target
 parameter is exported.
 
@@ -62,6 +80,11 @@ auditglass audit --case OWNED-FIXTURE --headers lab-headers.txt --format json
 ```
 
 The CLI must be available on PATH or invoked by its local executable path.
+The Python source can also be inspected with AuditGlass Source Review. This
+only identifies syntactic SQL call observations and is not proof of binding
+semantics or exploitability. The separate runtime fixture checks address
+its declared contracts.
+
 This offline import is distinct from Live Web Check, which uses ordinary
 platform trust and will not automatically trust the fixture certificate.
 

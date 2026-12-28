@@ -8,7 +8,8 @@ No package install, external target, external listener, or production data.
 """
 import argparse
 import contextlib
-import hmac
+import hashlib
+import html
 import http.client
 import json
 import pathlib
@@ -16,22 +17,109 @@ import secrets
 import shutil
 import socket
 import ssl
+import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DOMAIN = "auditglass.test"
 LOOPBACK = "127.0.0.1"
 CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-SUMMARY = b'{"message":"synthetic-summary"}'
+SESSION_TTL_SECONDS = 300
+ROLES = ("reader", "admin")
+ACCOUNTS = {
+    "reader": "Reader R&D <demo> 'sample'",
+    "admin": "Admin R&D <demo> 'sample'",
+}
 
 # Reference expectations, deliberately separate from the server's logic.
 CONTRACT = {
     "/": {"anonymous": 200, "reader": 200, "admin": 200},
     "/api/account": {"anonymous": 401, "reader": 200, "admin": 200},
+    "/account": {"anonymous": 401, "reader": 200, "admin": 200},
     "/api/admin-summary": {"anonymous": 401, "reader": 403, "admin": 200},
 }
+
+
+class SessionStore:
+    """Only token digests and bounded, time-limited state live on the server."""
+
+    def __init__(self, clock):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._sessions = {}
+
+    @staticmethod
+    def digest(token):
+        return hashlib.sha256(token.encode("ascii")).digest()
+
+    def issue(self, role):
+        if role not in ROLES:
+            raise ValueError("unsupported synthetic role")
+        with self._lock:
+            now = self._clock()
+            self._sessions = {key: value for key, value in self._sessions.items() if value[1] > now}
+            if len(self._sessions) >= 8:
+                raise RuntimeError("fixture session limit exceeded")
+            token = secrets.token_urlsafe(24)
+            self._sessions[self.digest(token)] = (role, now + SESSION_TTL_SECONDS)
+            return token
+
+    def resolve(self, token):
+        if not token.isascii() or not 1 <= len(token) <= 64:
+            return "anonymous"
+        with self._lock:
+            key = self.digest(token)
+            session = self._sessions.get(key)
+            if session is None:
+                return "anonymous"
+            role, expiry = session
+            if self._clock() >= expiry:
+                del self._sessions[key]
+                return "anonymous"
+            return role
+
+    def revoke(self, token):
+        with self._lock:
+            self._sessions.pop(self.digest(token), None)
+
+
+class AccountStore:
+    """Synthetic SQLite records, read-only after initialization, no DB socket."""
+
+    def __init__(self):
+        self._conn = sqlite3.connect(":memory:", check_same_thread=False)
+        self._lock = threading.Lock()
+        self._conn.execute("CREATE TABLE accounts (role TEXT PRIMARY KEY, display TEXT NOT NULL)")
+        self._conn.executemany("INSERT INTO accounts VALUES (?, ?)", ACCOUNTS.items())
+        self._conn.commit()
+        self._conn.execute("PRAGMA query_only = ON")
+
+    def get(self, role):
+        if role not in ROLES:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT display FROM accounts WHERE role = ?", (role,)
+            ).fetchone()
+        return row[0] if row is not None else None
+
+    def verify_read_only(self):
+        # Internal contract check on this in-memory fixture, not an HTTP API.
+        with self._lock:
+            if self._conn.execute("PRAGMA query_only").fetchone() != (1,):
+                return False
+            try:
+                self._conn.execute("UPDATE accounts SET display = display WHERE role = ?", ("reader",))
+            except sqlite3.OperationalError as error:
+                return getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY
+            return False
+
+    def close(self):
+        with self._lock:
+            self._conn.close()
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -46,16 +134,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
         values = self.headers.get_all("Authorization", [])
         if len(values) != 1 or len(values[0]) > 128:
             return "anonymous"
-        # Generated, ASCII-only synthetic tokens; never trust a role name
-        # supplied in an HTTP header.
-        try:
-            supplied = values[0].encode("ascii")
-        except UnicodeEncodeError:
+        prefix = "Bearer "
+        if not values[0].startswith(prefix):
             return "anonymous"
-        for role, token in self.server.tokens.items():
-            if hmac.compare_digest(supplied, ("Bearer " + token).encode("ascii")):
-                return role
-        return "anonymous"
+        return self.server.sessions.resolve(values[0][len(prefix):])
 
     def respond(self, status, body, content_type="application/json"):
         self.send_response(status)
@@ -70,6 +152,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         if status == 401:
             self.send_header("WWW-Authenticate", "Bearer")
+        if status == 405:
+            self.send_header("Allow", "GET, HEAD")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -89,7 +173,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 "text/html; charset=utf-8",
             )
             return
-        if self.path not in ("/api/account", "/api/admin-summary"):
+        if self.path not in ("/api/account", "/account", "/api/admin-summary"):
             self.respond(404, b'{"error":"not-found"}')
             return
         role = self.role()
@@ -98,13 +182,28 @@ class FixtureHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/admin-summary" and role != "admin":
             self.respond(403, b'{"error":"forbidden"}')
         else:
-            self.respond(200, SUMMARY)
+            display = self.server.accounts.get(role)
+            if display is None:
+                self.respond(503, b'{"error":"unavailable"}')
+            elif self.path == "/account":
+                safe_display = html.escape(display, quote=True)
+                body = ("<html lang='en'><title>Account</title><p>" + safe_display + "</p></html>").encode()
+                self.respond(200, body, "text/html; charset=utf-8")
+            elif self.path == "/api/account":
+                self.respond(200, json.dumps({"role": role, "display": display}).encode())
+            else:
+                self.respond(200, b'{"message":"synthetic-admin-summary"}')
 
     def do_GET(self):
         self.serve_readonly()
 
     def do_HEAD(self):
         self.serve_readonly()
+
+    def method_not_allowed(self):
+        self.respond(405, b'{"error":"read-only-application"}')
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = method_not_allowed
 
 
 class FixtureServer(ThreadingHTTPServer):
@@ -121,7 +220,7 @@ class FixtureServer(ThreadingHTTPServer):
 
 
 @contextlib.contextmanager
-def fixture(port):
+def fixture(port, clock=time.monotonic):
     openssl = shutil.which("openssl")
     if openssl is None:
         raise RuntimeError("OpenSSL command-line executable is required on PATH")
@@ -136,20 +235,25 @@ def fixture(port):
             check=True, capture_output=True, timeout=30,
         )
         with FixtureServer((LOOPBACK, port), FixtureHandler) as server:
-            server.tokens = {role: secrets.token_urlsafe(24) for role in ("reader", "admin")}
+            server.sessions = SessionStore(clock)
+            issued = {role: server.sessions.issue(role) for role in ROLES}
             server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             server.tls.minimum_version = ssl.TLSVersion.TLSv1_2
             server.tls.load_cert_chain(cert, key)
             client = ssl.create_default_context(cafile=str(cert))
             client.minimum_version = ssl.TLSVersion.TLSv1_2
-            yield server, cert, client
+            server.accounts = AccountStore()
+            try:
+                yield server, cert, client, issued
+            finally:
+                server.accounts.close()
 
 
-def observe(server, context, method, route, role):
+def observe(server, context, method, route, token=None):
     port = server.server_address[1]
     headers = {"Host": f"{DOMAIN}:{port}"}
-    if role != "anonymous":
-        headers["Authorization"] = "Bearer " + server.tokens[role]
+    if token is not None:
+        headers["Authorization"] = "Bearer " + token
     conn = http.client.HTTPSConnection(LOOPBACK, port, context=context, timeout=4)
     try:
         conn.connect()
@@ -176,8 +280,36 @@ def write_new(path, data):
             file.write(data)
 
 
+def content_matches(method, route, role, expected, body):
+    if method == "HEAD":
+        return body == b""
+    if expected != 200:
+        return all(label.encode() not in body for label in ACCOUNTS.values()) and b"synthetic-admin-summary" not in body
+    if route == "/":
+        return b"AuditGlass owned fixture" in body
+    if route == "/api/admin-summary":
+        return role == "admin" and body == b'{"message":"synthetic-admin-summary"}'
+    if route == "/api/account":
+        try:
+            return json.loads(body) == {"role": role, "display": ACCOUNTS[role]}
+        except (ValueError, KeyError):
+            return False
+    if route == "/account":
+        # Ordinary text with punctuation and a non-executable angle-bracketed
+        # label must remain text. No script payload is used.
+        expected_text = {
+            "reader": b"Reader R&amp;D &lt;demo&gt; &#x27;sample&#x27;",
+            "admin": b"Admin R&amp;D &lt;demo&gt; &#x27;sample&#x27;",
+        }[role]
+        other_role = b"Admin R&amp;D" if role == "reader" else b"Reader R&amp;D"
+        return expected_text in body and b"<demo>" not in body and other_role not in body
+    return False
+
+
 def verify(args):
-    with fixture(0) as (server, _cert, context):
+    # Controlled monotonic clock for expiry boundaries, real HTTP transport.
+    now = [0.0]
+    with fixture(0, clock=lambda: now[0]) as (server, _cert, context, issued):
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         checks = []
@@ -186,7 +318,7 @@ def verify(args):
             for method in ("GET", "HEAD"):
                 for route, roles in CONTRACT.items():
                     for role, expected in roles.items():
-                        status, reason, headers, body, tls = observe(server, context, method, route, role)
+                        status, reason, headers, body, tls = observe(server, context, method, route, issued.get(role))
                         fields = {name.lower(): value for name, value in headers}
                         checks.append({
                             "method": method, "route": route, "role": role,
@@ -201,11 +333,7 @@ def verify(args):
                                 and fields.get("referrer-policy") == "no-referrer"
                                 and fields.get("strict-transport-security") == "max-age=31536000"
                             ),
-                            "response_content_pass": (
-                                body == b"" if method == "HEAD"
-                                else (SUMMARY not in body if expected != 200
-                                      else (body == SUMMARY if route != "/" else b"AuditGlass owned fixture" in body))
-                            ),
+                            "response_content_pass": content_matches(method, route, role, expected, body),
                         })
                         if (method, route, role) == ("GET", "/", "anonymous"):
                             public_headers = (
@@ -213,6 +341,27 @@ def verify(args):
                                 + "".join(f"{name}: {value}\r\n" for name, value in headers)
                                 + "\r\n"
                             ).encode("ascii")
+            def status_check(label, method, token, expected):
+                status, _, headers, body, _ = observe(server, context, method, "/api/account", token)
+                fields = {name.lower(): value for name, value in headers}
+                return {"id": label, "expected_status": expected, "observed_status": status,
+                        "pass": status == expected and (
+                            expected == 200 or b"display" not in body
+                        ) and (expected != 405 or fields.get("allow") == "GET, HEAD")}
+
+            # Session administration is internal to the fixture. The HTTP
+            # application has no endpoint for minting/revoking identities.
+            now[0] = SESSION_TTL_SECONDS - 1
+            lifecycle = [status_check("valid-before-expiry", "GET", issued["admin"], 200)]
+            server.sessions.revoke(issued["reader"])
+            lifecycle.append(status_check("revoked-session", "GET", issued["reader"], 401))
+            now[0] = SESSION_TTL_SECONDS
+            lifecycle.append(status_check("expiry-boundary", "GET", issued["admin"], 401))
+            fresh = server.sessions.issue("reader")
+            lifecycle.append(status_check("new-session", "GET", fresh, 200))
+            methods = [status_check("read-only-post", "POST", fresh, 405),
+                       status_check("read-only-options", "OPTIONS", fresh, 405)]
+            database_read_only = server.accounts.verify_read_only()
             # The known private CA is admitted only by this client. No global
             # trust changes and no certificate verification bypass.
             wrong_name = rejects_certificate(server, context, "other.test")
@@ -227,7 +376,11 @@ def verify(args):
         for item in checks
     )
     receipt = {
-        "schema": 1, "fixture": DOMAIN, "bind": LOOPBACK,
+        "schema": 2, "fixture": DOMAIN, "bind": LOOPBACK,
+        "fixture_source_sha256": hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),
+        "database_read_only": database_read_only,
+        "session_contracts": lifecycle,
+        "method_contracts": methods,
         "http_contracts_passed": passed, "http_contracts_total": len(checks),
         "wrong_hostname_rejected": wrong_name,
         "untrusted_certificate_rejected": untrusted,
@@ -238,16 +391,19 @@ def verify(args):
     if public_headers is not None:
         write_new(args.headers_out, public_headers)
     print(json.dumps({key: value for key, value in receipt.items() if key != "checks"}, indent=2))
-    return 0 if passed == len(checks) and wrong_name and untrusted else 1
+    return 0 if (
+        passed == len(checks) and wrong_name and untrusted and database_read_only
+        and all(check["pass"] for check in lifecycle + methods)
+    ) else 1
 
 
 def serve(args):
-    with fixture(args.port) as (server, cert, _client):
+    with fixture(args.port) as (server, cert, _client, issued):
         port = server.server_address[1]
         print(f"HTTPS: https://{LOOPBACK}:{port}/", flush=True)
         print(f"Certificate: {cert}", flush=True)
-        print("Synthetic session tokens, valid only while this process runs:", flush=True)
-        for role, token in server.tokens.items():
+        print("Synthetic session tokens, expire after 300 seconds:", flush=True)
+        for role, token in issued.items():
             print(f"{role}: {token}", flush=True)
         print("Loopback-only; Ctrl+C to stop and remove the temporary certificate.", flush=True)
         try:
