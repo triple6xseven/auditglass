@@ -287,18 +287,17 @@ fn scan(
         (0, 0, 0, 0, 0);
     let mut findings = BTreeMap::<(String, String, String), Finding>::new();
     let visit = |v: &serde_json::Value| {
-        let advisory = match osv::parse_for(v, ecosystem) {
-            Ok(a) => a,
-            Err(_) => {
-                invalid += 1;
-                return Ok(());
-            }
+        // Count malformed rows independently from repeated identities. A
+        // recognizable ID in an invalid record is still conflicting evidence.
+        // Do not silently elect the one well-formed record as authoritative.
+        let parsed = osv::parse_for(v, ecosystem);
+        invalid += usize::from(parsed.is_err());
+        let Some(id) = v.get("id").and_then(|value| osv::identifier(value).ok()) else {
+            return Ok(());
         };
-        if let Some(&(was_withdrawn, was_relevant, was_unsupported, was_selected)) =
-            seen.get(&advisory.id)
-        {
+        if let Some(&(was_withdrawn, was_relevant, was_unsupported, was_selected)) = seen.get(id) {
             duplicate += 1;
-            if duplicates.insert(advisory.id.clone()) {
+            if duplicates.insert(id.to_owned()) {
                 withdrawn -= usize::from(was_withdrawn);
                 relevant -= usize::from(was_relevant);
                 unsupported -= was_unsupported;
@@ -306,6 +305,10 @@ fn scan(
             }
             return Ok(());
         }
+        let Ok(advisory) = parsed else {
+            seen.insert(id.to_owned(), (false, false, 0, false));
+            return Ok(());
+        };
         if advisory.withdrawn {
             withdrawn += 1;
             seen.insert(advisory.id, (true, false, 0, false));
@@ -421,10 +424,10 @@ fn scan(
         findings: findings.into_values().collect(),
         coverage_note: match ecosystem {
             Ecosystem::Npm => {
-                "Matches use supplied advisory metadata and locked npm versions only. Registry identity, actual installation, runtime reachability and database freshness are not verified; duplicate advisory IDs are excluded; no matches do not establish safety."
+                "Matches use supplied advisory metadata and locked npm versions only. Registry identity, actual installation, runtime reachability and database freshness are not verified; repeated recognizable advisory IDs (including invalid records) are excluded; invalid and duplicate counts may overlap; no matches do not establish safety."
             }
             Ecosystem::Cargo => {
-                "Matches use supplied crates.io advisory metadata and explicitly declared Cargo.lock registry versions. Public crate names follow OSV case and dash/underscore equivalence; build metadata does not distinguish registry versions. Source replacement, checksum contents, actual installation, features, dependency kind, runtime reachability and database freshness are not verified. Local, Git, other registry and ambiguous identities remain unknown; duplicate advisory IDs are excluded. Explicit informational RustSec categories are reported separately; absent/conflicting categories are unclassified, not confirmed vulnerabilities. Zero selected-ecosystem records means missing coverage; no matches do not establish safety."
+                "Matches use supplied crates.io advisory metadata and explicitly declared Cargo.lock registry versions. Public crate names follow OSV case and dash/underscore equivalence; build metadata does not distinguish registry versions. Source replacement, checksum contents, actual installation, features, dependency kind, runtime reachability and database freshness are not verified. Local, Git, other registry and ambiguous identities remain unknown; repeated recognizable advisory IDs (including invalid records) are excluded; invalid and duplicate counts may overlap. Explicit informational RustSec categories are reported separately; absent/conflicting categories are unclassified, not confirmed vulnerabilities. Zero selected-ecosystem records means missing coverage; no matches do not establish safety."
             }
         },
     };
@@ -439,6 +442,91 @@ fn scan(
 #[cfg(test)]
 mod resource_budget_tests {
     use super::*;
+    #[test]
+    fn malformed_duplicates_are_ambiguous_in_both_ecosystems() {
+        use serde_json::json;
+        use std::{fs, path::PathBuf};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = Fixture(std::env::temp_dir().join(format!(
+            "auditglass-duplicate-id-{}",
+            std::process::id()
+        )));
+        fs::create_dir(&dir.0).unwrap();
+        let lock = dir.0.join("lock");
+        let db = dir.0.join("osv.json");
+        for ecosystem in [Ecosystem::Npm, Ecosystem::Cargo] {
+            match ecosystem {
+                Ecosystem::Npm => fs::write(
+                    &lock,
+                    json!({
+                        "lockfileVersion": 3,
+                        "packages": {
+                            "": {},
+                            "node_modules/fixture": {
+                                "version": "1.0.0",
+                                "resolved": "https://registry.npmjs.org/fixture/-/fixture-1.0.0.tgz"
+                            }
+                        }
+                    })
+                    .to_string(),
+                )
+                .unwrap(),
+                Ecosystem::Cargo => fs::write(
+                    &lock,
+                    "version = 4\n[[package]]\nname = \"fixture\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+                )
+                .unwrap(),
+            }
+            let valid = json!({
+                "id": "ADVISORY-FIXTURE",
+                "affected": [{
+                    "package": {"ecosystem": ecosystem.display_name(), "name": "fixture"},
+                    "versions": ["1.0.0"]
+                }]
+            });
+            let malformed = json!({"id": "ADVISORY-FIXTURE", "affected": 42});
+            let mut unrelated = malformed.clone();
+            unrelated["id"] = json!("ADVISORY-OTHER");
+            let run = |records: &[serde_json::Value]| {
+                fs::write(&db, serde_json::to_vec(records).unwrap()).unwrap();
+                scan(ecosystem, "duplicate-test", &lock, &db, true).unwrap()
+            };
+
+            let control = run(&[valid.clone(), unrelated]);
+            assert_eq!(control.report.findings.len(), 1);
+            assert_eq!(control.report.invalid_advisories, 1);
+            assert_eq!(control.report.duplicate_advisories, 0);
+            assert_eq!(control.selected_advisories, 1);
+
+            let first = run(&[valid.clone(), malformed.clone()]);
+            let reversed = run(&[malformed.clone(), valid.clone()]);
+            assert_eq!(first.report, reversed.report);
+            assert!(first.report.findings.is_empty());
+            assert_eq!(first.report.invalid_advisories, 1);
+            assert_eq!(first.report.duplicate_advisories, 1);
+            assert_eq!(first.report.relevant_advisories, 0);
+            assert_eq!(first.selected_advisories, 0);
+            assert_ne!(first.advisory_stream_sha256, reversed.advisory_stream_sha256);
+
+            let triple = run(&[valid.clone(), malformed.clone(), valid]);
+            assert_eq!(triple.report.invalid_advisories, 1);
+            assert_eq!(triple.report.duplicate_advisories, 2);
+            assert!(triple.report.findings.is_empty());
+
+            let invalid_only = run(&[malformed.clone(), malformed]);
+            assert_eq!(invalid_only.report.invalid_advisories, 2);
+            assert_eq!(invalid_only.report.duplicate_advisories, 1);
+            assert_eq!(invalid_only.selected_advisories, 0);
+        }
+    }
+
     #[test]
     fn event_work_and_projected_results_fail_closed_before_allocation() {
         let mut work = MAX_EVALUATION_WORK - 1;
