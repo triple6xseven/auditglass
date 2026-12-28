@@ -232,7 +232,8 @@ mod tests {
             {"request": {"method": "GET"}, "response": {"status": 403}, "time": 3},
             {"request": {"method": "secret-method"}, "response": {"status": 0}, "time": -1},
             {"request": {"method": "HEAD"}, "response": {"status": 401}}
-        ]}}).to_string()
+        ]}})
+        .to_string()
     }
 
     #[test]
