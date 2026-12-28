@@ -454,10 +454,9 @@ mod resource_budget_tests {
             }
         }
 
-        let dir = Fixture(std::env::temp_dir().join(format!(
-            "auditglass-duplicate-id-{}",
-            std::process::id()
-        )));
+        let dir = Fixture(
+            std::env::temp_dir().join(format!("auditglass-duplicate-id-{}", std::process::id())),
+        );
         fs::create_dir(&dir.0).unwrap();
         let lock = dir.0.join("lock");
         let db = dir.0.join("osv.json");
@@ -513,7 +512,10 @@ mod resource_budget_tests {
             assert_eq!(first.report.duplicate_advisories, 1);
             assert_eq!(first.report.relevant_advisories, 0);
             assert_eq!(first.selected_advisories, 0);
-            assert_ne!(first.advisory_stream_sha256, reversed.advisory_stream_sha256);
+            assert_ne!(
+                first.advisory_stream_sha256,
+                reversed.advisory_stream_sha256
+            );
 
             let triple = run(&[valid.clone(), malformed.clone(), valid]);
             assert_eq!(triple.report.invalid_advisories, 1);
