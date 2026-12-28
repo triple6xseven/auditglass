@@ -127,7 +127,8 @@ pub fn analyze(case_id: &str, inputs: &[Input<'_>]) -> Result<Report, &'static s
 mod tests {
     use super::*;
 
-    const CAPTURE: &str = "Content-Type: application/json\nSet-Cookie: PRIVATE_NAME=PRIVATE_VALUE\n\n";
+    const CAPTURE: &str =
+        "Content-Type: application/json\nSet-Cookie: PRIVATE_NAME=PRIVATE_VALUE\n\n";
     const LIMITED: &str = "Content-Type: unknown\n\n";
 
     fn input<'a>(id: &'a str, headers: Option<&'a str>) -> Input<'a> {
@@ -161,7 +162,12 @@ mod tests {
                 .captures,
             ["A", "B"]
         );
-        assert!(!report.observations.iter().any(|g| g.id == "doc.type-unknown"));
+        assert!(
+            !report
+                .observations
+                .iter()
+                .any(|g| g.id == "doc.type-unknown")
+        );
         assert!(!serde_json::to_string(&report).unwrap().contains("PRIVATE"));
         let reversed = [
             input("D", None),
