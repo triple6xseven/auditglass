@@ -54,6 +54,17 @@ fn optional_object<'a>(parent: &'a Object, key: &str) -> Result<Option<&'a Objec
     }
 }
 
+// Only the explicitly declared profile type is inspected. A reference to a
+// profile does not establish that the node can load it or what it contains.
+fn seccomp_type(context: Option<&Object>) -> Result<Option<&str>, &'static str> {
+    let Some(context) = context else {
+        return Ok(None);
+    };
+    optional_object(context, "seccompProfile")?
+        .map(|profile| required_text(profile, "type", 128))
+        .transpose()
+}
+
 fn optional_array<'a>(parent: &'a Object, key: &str) -> Result<&'a [Value], &'static str> {
     match parent.get(key) {
         None | Some(Value::Null) => Ok(&[]),
@@ -265,9 +276,12 @@ fn inspect_pod(
     scan: &mut Scan,
     budget: &mut Budget,
 ) -> Result<(), &'static str> {
-    let pod_controls = RootControls::parse(optional_object(spec, "securityContext")?)?;
+    let pod_context = optional_object(spec, "securityContext")?;
+    let pod_controls = RootControls::parse(pod_context)?;
+    let pod_seccomp = seccomp_type(pod_context)?;
     let host_network = optional_bool(spec, "hostNetwork")?;
     let host_pid = optional_bool(spec, "hostPID")?;
+    let host_ipc = optional_bool(spec, "hostIPC")?;
     let by_name = volumes(spec, budget)?;
     let containers = spec
         .get("containers")
@@ -294,6 +308,16 @@ fn inspect_pod(
         )?;
     }
 
+    if host_ipc == Some(true) {
+        observe(
+            scan,
+            location,
+            "kubernetes.host-ipc",
+            Severity::Medium,
+            "Pod specification explicitly requests the host IPC namespace; review its isolation requirements.",
+        )?;
+    }
+
     for group in [
         containers.as_slice(),
         optional_array(spec, "initContainers")?,
@@ -312,6 +336,30 @@ fn inspect_pod(
                 .map(|c| optional_bool(c, "allowPrivilegeEscalation"))
                 .transpose()?
                 .flatten();
+
+            let seccomp = seccomp_type(context)?.or(pod_seccomp);
+            let readonly = context
+                .map(|c| optional_bool(c, "readOnlyRootFilesystem"))
+                .transpose()?
+                .flatten();
+            if seccomp == Some("Unconfined") {
+                observe(
+                    scan,
+                    location,
+                    "kubernetes.seccomp-unconfined",
+                    Severity::Medium,
+                    "Effective supplied seccomp profile explicitly selects Unconfined; review the process isolation policy.",
+                )?;
+            }
+            if readonly == Some(false) {
+                observe(
+                    scan,
+                    location,
+                    "kubernetes.root-filesystem-writable",
+                    Severity::Low,
+                    "Container security context explicitly disables read-only root filesystem; review the write requirements.",
+                )?;
+            }
 
             if privileged == Some(true) {
                 observe(
@@ -349,10 +397,14 @@ fn inspect_pod(
                     "Effective supplied security context does not require non-root execution; this does not establish the running UID.",
                 )?;
             }
-            if root.missing() {
+            if root.missing()
+                || seccomp.is_some_and(|profile| {
+                    !matches!(profile, "Unconfined" | "RuntimeDefault" | "Localhost" | "OCI")
+                })
+            {
                 // One uncertainty event per container with incomplete
-                // explicit root controls; do not infer image UID, defaults,
-                // runtime behavior or admission policy from missing fields.
+                // explicit root controls or an unsupported seccomp type. Do not
+                // infer image UID, defaults, runtime behavior or admission policy.
                 scan.unknown += 1;
             }
             if uses_host_path(container, &by_name, budget)? {
@@ -399,8 +451,9 @@ fn inspect_manifest(
 /// Inspect supported workloads in one supplied JSON object or a flat v1 List.
 /// `inspected` counts supported manifest objects. `unknown` counts uncertainty
 /// events: one for each unsupported manifest item, and one per inspected
-/// container lacking either explicit effective root control. It is not a
-/// count of distinct objects. The location is the one-based manifest item
+/// container lacking either explicit effective root control or with an
+/// unsupported explicit seccomp type. It is not a count of distinct objects.
+/// The location is the one-based manifest item
 /// index including unsupported items (1 for a single object).
 ///
 /// The byte/node bound is enforced by the calling JSON reader. This traversal
@@ -493,6 +546,43 @@ mod tests {
     }
 
     #[test]
+    fn explicit_isolation_controls_follow_container_precedence() {
+        let value = pod(json!({
+            "hostIPC":true,
+            "securityContext":{"runAsUser":1000,"runAsNonRoot":true,"seccompProfile":{"type":"Unconfined"}},
+            "containers":[
+                {"securityContext":{"seccompProfile":{"type":"RuntimeDefault"},"readOnlyRootFilesystem":true}},
+                {"securityContext":{"readOnlyRootFilesystem":false}}
+            ],
+            "initContainers":[{"securityContext":{"seccompProfile":{"type":"Localhost","localhostProfile":"PRIVATE"}}}],
+            "ephemeralContainers":[{"securityContext":{"seccompProfile":null}}]
+        }));
+        let scan = parse(&value).unwrap();
+        assert_eq!((scan.inspected, scan.unknown), (1, 0));
+        assert_eq!(
+            labels(&scan),
+            [
+                ("kubernetes.host-ipc", 1),
+                ("kubernetes.seccomp-unconfined", 1),
+                ("kubernetes.root-filesystem-writable", 1),
+                ("kubernetes.seccomp-unconfined", 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_explicit_profile_does_not_inherit_the_pod_profile() {
+        let value = pod(json!({
+            "hostIPC":false,
+            "securityContext":{"runAsUser":1000,"runAsNonRoot":true,"seccompProfile":{"type":"Unconfined"}},
+            "containers":[{"securityContext":{"seccompProfile":{"type":"FutureProfile"}}}]
+        }));
+        let scan = parse(&value).unwrap();
+        assert_eq!(scan.unknown, 1);
+        assert!(scan.observations.is_empty());
+    }
+
+    #[test]
     fn absent_fields_are_unknown_not_positive_runtime_claims() {
         let value = pod(json!({
             "containers":[{}, {"securityContext":{"runAsUser":1000}}, {"securityContext":{"runAsNonRoot":true}}],
@@ -578,6 +668,10 @@ mod tests {
             pod(json!({"containers":[{"securityContext":{"runAsUser":0.0}}]})),
             pod(json!({"containers":[{"securityContext":{"runAsUser":-1}}]})),
             pod(json!({"hostNetwork":"PRIVATE","containers":[{}]})),
+            pod(json!({"hostIPC":"PRIVATE","containers":[{}]})),
+            pod(json!({"containers":[{"securityContext":{"readOnlyRootFilesystem":"PRIVATE"}}]})),
+            pod(json!({"containers":[{"securityContext":{"seccompProfile":{"type":false}}}]})),
+            pod(json!({"securityContext":{"seccompProfile":"PRIVATE"},"containers":[{}]})),
             pod(json!({"containers":[{"securityContext":{"runAsNonRoot":"PRIVATE"}}]})),
             pod(json!({"containers":[{"securityContext":{"allowPrivilegeEscalation":"PRIVATE"}}]})),
             pod(json!({"containers":[{"image":["PRIVATE"]}]})),

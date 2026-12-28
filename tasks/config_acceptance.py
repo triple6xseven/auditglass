@@ -44,3 +44,7 @@ with tempfile.TemporaryDirectory(prefix="AuditGlass config ") as temp:
         raise SystemExit("Unexpected source path in report")
     print(f"Real Cargo metadata acceptance: {len(expected)} package records, "
           f"{len(build_scripts)} declared build-script records")
+
+# Exercise the packaged CLI against independent synthetic workload contracts.
+subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("kubernetes_policy_acceptance.py")), str(exe)],
+               check=True, timeout=120)

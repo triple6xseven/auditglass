@@ -25,6 +25,7 @@ const DOCKERFILE: &[Rule] = &[
 ];
 
 const KUBERNETES: &[Rule] = &[
+    ("kubernetes.host-ipc", "medium"),
     ("kubernetes.host-network", "medium"),
     ("kubernetes.host-path", "high"),
     ("kubernetes.host-pid", "high"),
@@ -32,7 +33,9 @@ const KUBERNETES: &[Rule] = &[
     ("kubernetes.non-root-disabled", "low"),
     ("kubernetes.privilege-escalation", "medium"),
     ("kubernetes.privileged", "high"),
+    ("kubernetes.root-filesystem-writable", "low"),
     ("kubernetes.root-user", "medium"),
+    ("kubernetes.seccomp-unconfined", "medium"),
 ];
 
 const NPM: &[Rule] = &[
@@ -87,7 +90,10 @@ fn bounded_integer(value: &Value, max: usize) -> Result<usize, &'static str> {
 }
 
 fn is_workload_level(id: &str) -> bool {
-    matches!(id, "kubernetes.host-network" | "kubernetes.host-pid")
+    matches!(
+        id,
+        "kubernetes.host-ipc" | "kubernetes.host-network" | "kubernetes.host-pid"
+    )
 }
 
 // These are producer invariants, not inference of new security findings.
@@ -286,8 +292,9 @@ pub(super) fn validate_summary(summary: &Summary) -> Result<(), &'static str> {
         Format::Kubernetes => {
             // The producer budget charges each manifest and each selected
             // nested record. Unknown can include unsupported manifests and
-            // containers with missing explicit root controls; it is not an
-            // observation count and may exceed the workload count.
+            // containers with missing root controls or unsupported explicit
+            // seccomp types; it is not an observation count and may exceed
+            // the workload count.
             let most_container_observations = summary
                 .counts
                 .iter()
@@ -390,6 +397,29 @@ mod tests {
                 assert!(!output.contains(hidden));
             }
         }
+    }
+
+    #[test]
+    fn new_isolation_observations_roundtrip_and_keep_workload_uniqueness() {
+        let input = json!({"apiVersion":"v1","kind":"Pod","spec":{
+            "hostIPC":true,
+            "securityContext":{"runAsUser":1000,"runAsNonRoot":true,"seccompProfile":{"type":"Unconfined"}},
+            "containers":[{"securityContext":{"readOnlyRootFilesystem":false}},{}]
+        }});
+        let export = generated(Format::Kubernetes, &input.to_string());
+        let summary = parse(&export).unwrap();
+        assert_eq!(summary.counts.len(), 3);
+        assert_eq!(summary.counts.iter().map(|c| c.count).sum::<usize>(), 4);
+        let duplicate = report(
+            "kubernetes",
+            1,
+            0,
+            vec![
+                observation("kubernetes.host-ipc", "medium", 1),
+                observation("kubernetes.host-ipc", "medium", 1),
+            ],
+        );
+        assert!(parse(&duplicate).is_err());
     }
 
     #[test]
