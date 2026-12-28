@@ -21,7 +21,7 @@ python tasks/owned_https_lab.py serve
 ```
 
 The service prints its local HTTPS address, temporary certificate filename and
-two random synthetic reader/admin session tokens. The tokens are only for
+four random synthetic session tokens: a reader and an administrator in each of two organizations (`north`, `south`). The tokens are only for
 this local process and expire after 300 seconds. Restart the fixture for new
 tokens. The server stores only token digests; no tokens are written to source
 files or a test receipt.
@@ -43,14 +43,16 @@ record or public hosting.
 
 ## Protected application behavior
 
-The in-memory SQLite account store contains only two synthetic records. Its
-access is bound to the authenticated role and uses parameterized SQL. After
+The in-memory SQLite account store contains four synthetic account records and two organization summaries.
+The session binds both organization and role; the account primary key and
+parameterized database query use both fields. The administrator summary
+query is also organization-scoped and requires the administrator role. After
 initialization, SQLite's query-only mode is enabled. There is no network
 database listener, remote shell, SQL-command endpoint, or mutation API.
 
 The protected HTML account view renders ordinary punctuation as escaped text,
 with an enforcing CSP and no script dependencies. The JSON view returns only
-the account associated with the authenticated role. The fixture verifies
+the account associated with the authenticated organization and role. The fixture verifies
 both expected access and expected denial. Session revocation and expiry are
 tested through fixed local requests; no credentials are logged to the receipt.
 
@@ -63,12 +65,12 @@ python tasks/owned_https_lab.py verify --receipt lab-receipt.json --headers-out 
 ```
 
 This starts its own ephemeral loopback server and shuts it down after the
-checks. The receipt contains 24 fixed GET/HEAD contract results for four routes and
-three roles, expected and actual status, TLS version and protective
-header/content checks, four session lifecycle controls using a controlled
-clock, two read-only HTTP-method controls, one internal SQLite read-only
-contract, and two local certificate identity/trust controls. It includes a
-SHA-256 of the fixture source, not a signature or proof of authenticity.
+checks. The receipt contains 40 fixed GET/HEAD contract results for four routes and
+five identities (anonymous and four authenticated identities), expected and actual status, TLS version and protective
+header/content checks against exact independent reference documents, six session lifecycle controls using a controlled
+clock, including independent revocation and expiry across organizations, two read-only HTTP-method controls, one internal SQLite read-only
+contract, and two local certificate identity/trust controls. It uses
+schema 3 and includes a SHA-256 of the fixture source, not a signature or proof of authenticity.
 No credentials, source body, raw authorization header, or arbitrary target
 parameter is exported.
 

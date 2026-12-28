@@ -28,11 +28,15 @@ DOMAIN = "auditglass.test"
 LOOPBACK = "127.0.0.1"
 CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 SESSION_TTL_SECONDS = 300
-ROLES = ("reader", "admin")
+# Two independent organizations, each with a reader and an administrator.
 ACCOUNTS = {
-    "reader": "Reader R&D <demo> 'sample'",
-    "admin": "Admin R&D <demo> 'sample'",
+    ("north", "reader"): "North Reader R&D <demo> 'sample'",
+    ("north", "admin"): "North Admin R&D <demo> 'sample'",
+    ("south", "reader"): "South Reader R&D <demo> 'sample'",
+    ("south", "admin"): "South Admin R&D <demo> 'sample'",
 }
+IDENTITIES = tuple(ACCOUNTS)
+SUMMARIES = {"north": "North synthetic summary", "south": "South synthetic summary"}
 
 # Reference expectations, deliberately separate from the server's logic.
 CONTRACT = {
@@ -55,31 +59,31 @@ class SessionStore:
     def digest(token):
         return hashlib.sha256(token.encode("ascii")).digest()
 
-    def issue(self, role):
-        if role not in ROLES:
-            raise ValueError("unsupported synthetic role")
+    def issue(self, tenant, role):
+        if (tenant, role) not in IDENTITIES:
+            raise ValueError("unsupported synthetic identity")
         with self._lock:
             now = self._clock()
             self._sessions = {key: value for key, value in self._sessions.items() if value[1] > now}
             if len(self._sessions) >= 8:
                 raise RuntimeError("fixture session limit exceeded")
             token = secrets.token_urlsafe(24)
-            self._sessions[self.digest(token)] = (role, now + SESSION_TTL_SECONDS)
+            self._sessions[self.digest(token)] = ((tenant, role), now + SESSION_TTL_SECONDS)
             return token
 
     def resolve(self, token):
         if not token.isascii() or not 1 <= len(token) <= 64:
-            return "anonymous"
+            return None
         with self._lock:
             key = self.digest(token)
             session = self._sessions.get(key)
             if session is None:
-                return "anonymous"
-            role, expiry = session
+                return None
+            identity, expiry = session
             if self._clock() >= expiry:
                 del self._sessions[key]
-                return "anonymous"
-            return role
+                return None
+            return identity
 
     def revoke(self, token):
         with self._lock:
@@ -92,17 +96,29 @@ class AccountStore:
     def __init__(self):
         self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._lock = threading.Lock()
-        self._conn.execute("CREATE TABLE accounts (role TEXT PRIMARY KEY, display TEXT NOT NULL)")
-        self._conn.executemany("INSERT INTO accounts VALUES (?, ?)", ACCOUNTS.items())
+        self._conn.execute("CREATE TABLE accounts (tenant TEXT NOT NULL, role TEXT NOT NULL, display TEXT NOT NULL, PRIMARY KEY (tenant, role))")
+        self._conn.executemany("INSERT INTO accounts VALUES (?, ?, ?)",
+                               [(tenant, role, display) for (tenant, role), display in ACCOUNTS.items()])
+        self._conn.execute("CREATE TABLE summaries (tenant TEXT PRIMARY KEY, message TEXT NOT NULL)")
+        self._conn.executemany("INSERT INTO summaries VALUES (?, ?)", SUMMARIES.items())
         self._conn.commit()
         self._conn.execute("PRAGMA query_only = ON")
 
-    def get(self, role):
-        if role not in ROLES:
+    def get(self, identity):
+        if identity not in IDENTITIES:
             return None
         with self._lock:
             row = self._conn.execute(
-                "SELECT display FROM accounts WHERE role = ?", (role,)
+                "SELECT display FROM accounts WHERE tenant = ? AND role = ?", identity
+            ).fetchone()
+        return row[0] if row is not None else None
+
+    def get_summary(self, identity):
+        if identity not in IDENTITIES or identity[1] != "admin":
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT message FROM summaries WHERE tenant = ?", (identity[0],)
             ).fetchone()
         return row[0] if row is not None else None
 
@@ -112,7 +128,7 @@ class AccountStore:
             if self._conn.execute("PRAGMA query_only").fetchone() != (1,):
                 return False
             try:
-                self._conn.execute("UPDATE accounts SET display = display WHERE role = ?", ("reader",))
+                self._conn.execute("UPDATE accounts SET display = display WHERE tenant = ? AND role = ?", ("north", "reader"))
             except sqlite3.OperationalError as error:
                 return getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_READONLY
             return False
@@ -130,13 +146,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
         # Never log Authorization headers or session tokens.
         pass
 
-    def role(self):
+    def identity(self):
         values = self.headers.get_all("Authorization", [])
         if len(values) != 1 or len(values[0]) > 128:
-            return "anonymous"
+            return None
         prefix = "Bearer "
         if not values[0].startswith(prefix):
-            return "anonymous"
+            return None
         return self.server.sessions.resolve(values[0][len(prefix):])
 
     def respond(self, status, body, content_type="application/json"):
@@ -176,13 +192,14 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if self.path not in ("/api/account", "/account", "/api/admin-summary"):
             self.respond(404, b'{"error":"not-found"}')
             return
-        role = self.role()
-        if role == "anonymous":
+        identity = self.identity()
+        if identity is None:
             self.respond(401, b'{"error":"authentication-required"}')
-        elif self.path == "/api/admin-summary" and role != "admin":
+        elif self.path == "/api/admin-summary" and identity[1] != "admin":
             self.respond(403, b'{"error":"forbidden"}')
         else:
-            display = self.server.accounts.get(role)
+            tenant, role = identity
+            display = self.server.accounts.get(identity)
             if display is None:
                 self.respond(503, b'{"error":"unavailable"}')
             elif self.path == "/account":
@@ -190,9 +207,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 body = ("<html lang='en'><title>Account</title><p>" + safe_display + "</p></html>").encode()
                 self.respond(200, body, "text/html; charset=utf-8")
             elif self.path == "/api/account":
-                self.respond(200, json.dumps({"role": role, "display": display}).encode())
+                self.respond(200, json.dumps({"tenant": tenant, "role": role, "display": display}).encode())
             else:
-                self.respond(200, b'{"message":"synthetic-admin-summary"}')
+                summary = self.server.accounts.get_summary(identity)
+                if summary is None:
+                    self.respond(503, b'{"error":"unavailable"}')
+                else:
+                    self.respond(200, json.dumps({"tenant": tenant, "message": summary}).encode())
 
     def do_GET(self):
         self.serve_readonly()
@@ -236,7 +257,7 @@ def fixture(port, clock=time.monotonic):
         )
         with FixtureServer((LOOPBACK, port), FixtureHandler) as server:
             server.sessions = SessionStore(clock)
-            issued = {role: server.sessions.issue(role) for role in ROLES}
+            issued = {identity: server.sessions.issue(*identity) for identity in IDENTITIES}
             server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             server.tls.minimum_version = ssl.TLSVersion.TLSv1_2
             server.tls.load_cert_chain(cert, key)
@@ -280,29 +301,40 @@ def write_new(path, data):
             file.write(data)
 
 
-def content_matches(method, route, role, expected, body):
+def content_matches(method, route, identity, expected, body):
     if method == "HEAD":
         return body == b""
     if expected != 200:
-        return all(label.encode() not in body for label in ACCOUNTS.values()) and b"synthetic-admin-summary" not in body
+        return body == {
+            401: b'{"error":"authentication-required"}',
+            403: b'{"error":"forbidden"}',
+        }.get(expected)
     if route == "/":
-        return b"AuditGlass owned fixture" in body
-    if route == "/api/admin-summary":
-        return role == "admin" and body == b'{"message":"synthetic-admin-summary"}'
-    if route == "/api/account":
+        return body == (b"<html lang='en'><title>AuditGlass owned fixture</title>"
+                        b"<h1>AuditGlass owned fixture</h1><p>Synthetic HTTPS lab.</p></html>")
+    tenant, role = identity
+    # Independent reference documents, not calls to the database or renderer.
+    label = {
+        ("north", "reader"): "North Reader R&D <demo> 'sample'",
+        ("north", "admin"): "North Admin R&D <demo> 'sample'",
+        ("south", "reader"): "South Reader R&D <demo> 'sample'",
+        ("south", "admin"): "South Admin R&D <demo> 'sample'",
+    }[identity]
+    if route in ("/api/account", "/api/admin-summary"):
         try:
-            return json.loads(body) == {"role": role, "display": ACCOUNTS[role]}
+            decoded = json.loads(body)
+            if route == "/api/account":
+                return decoded == {"tenant": tenant, "role": role, "display": label}
+            summary = {"north": "North synthetic summary", "south": "South synthetic summary"}[tenant]
+            return role == "admin" and decoded == {"tenant": tenant, "message": summary}
         except (ValueError, KeyError):
             return False
     if route == "/account":
-        # Ordinary text with punctuation and a non-executable angle-bracketed
-        # label must remain text. No script payload is used.
         expected_text = {
-            "reader": b"Reader R&amp;D &lt;demo&gt; &#x27;sample&#x27;",
-            "admin": b"Admin R&amp;D &lt;demo&gt; &#x27;sample&#x27;",
-        }[role]
-        other_role = b"Admin R&amp;D" if role == "reader" else b"Reader R&amp;D"
-        return expected_text in body and b"<demo>" not in body and other_role not in body
+            ("north", "reader"): "North Reader", ("north", "admin"): "North Admin",
+            ("south", "reader"): "South Reader", ("south", "admin"): "South Admin",
+        }[identity] + " R&amp;D &lt;demo&gt; &#x27;sample&#x27;"
+        return body == ("<html lang='en'><title>Account</title><p>" + expected_text + "</p></html>").encode()
     return False
 
 
@@ -317,11 +349,13 @@ def verify(args):
         try:
             for method in ("GET", "HEAD"):
                 for route, roles in CONTRACT.items():
-                    for role, expected in roles.items():
-                        status, reason, headers, body, tls = observe(server, context, method, route, issued.get(role))
+                    for identity in (None, *IDENTITIES):
+                        tenant, role = identity if identity else (None, "anonymous")
+                        expected = roles[role]
+                        status, reason, headers, body, tls = observe(server, context, method, route, issued.get(identity))
                         fields = {name.lower(): value for name, value in headers}
                         checks.append({
-                            "method": method, "route": route, "role": role,
+                            "method": method, "route": route, "tenant": tenant, "role": role,
                             "expected_status": expected, "observed_status": status,
                             "status_pass": status == expected,
                             "tls": tls,
@@ -333,7 +367,7 @@ def verify(args):
                                 and fields.get("referrer-policy") == "no-referrer"
                                 and fields.get("strict-transport-security") == "max-age=31536000"
                             ),
-                            "response_content_pass": content_matches(method, route, role, expected, body),
+                            "response_content_pass": content_matches(method, route, identity, expected, body),
                         })
                         if (method, route, role) == ("GET", "/", "anonymous"):
                             public_headers = (
@@ -341,24 +375,27 @@ def verify(args):
                                 + "".join(f"{name}: {value}\r\n" for name, value in headers)
                                 + "\r\n"
                             ).encode("ascii")
-            def status_check(label, method, token, expected):
+            def status_check(label, method, token, expected, identity=None):
                 status, _, headers, body, _ = observe(server, context, method, "/api/account", token)
                 fields = {name.lower(): value for name, value in headers}
                 return {"id": label, "expected_status": expected, "observed_status": status,
                         "pass": status == expected and (
-                            expected == 200 or b"display" not in body
+                            content_matches(method, "/api/account", identity, expected, body)
+                            if expected != 405 else body == b'{"error":"read-only-application"}'
                         ) and (expected != 405 or fields.get("allow") == "GET, HEAD")}
 
             # Session administration is internal to the fixture. The HTTP
             # application has no endpoint for minting/revoking identities.
             now[0] = SESSION_TTL_SECONDS - 1
-            lifecycle = [status_check("valid-before-expiry", "GET", issued["admin"], 200)]
-            server.sessions.revoke(issued["reader"])
-            lifecycle.append(status_check("revoked-session", "GET", issued["reader"], 401))
+            lifecycle = [status_check("valid-before-expiry", "GET", issued[("north", "admin")], 200, ("north", "admin"))]
+            server.sessions.revoke(issued[("north", "reader")])
+            lifecycle.append(status_check("revoked-session", "GET", issued[("north", "reader")], 401))
+            lifecycle.append(status_check("other-tenant-remains-valid", "GET", issued[("south", "reader")], 200, ("south", "reader")))
             now[0] = SESSION_TTL_SECONDS
-            lifecycle.append(status_check("expiry-boundary", "GET", issued["admin"], 401))
-            fresh = server.sessions.issue("reader")
-            lifecycle.append(status_check("new-session", "GET", fresh, 200))
+            lifecycle.append(status_check("expiry-boundary", "GET", issued[("north", "admin")], 401))
+            lifecycle.append(status_check("other-tenant-expiry", "GET", issued[("south", "reader")], 401))
+            fresh = server.sessions.issue("south", "reader")
+            lifecycle.append(status_check("new-session", "GET", fresh, 200, ("south", "reader")))
             methods = [status_check("read-only-post", "POST", fresh, 405),
                        status_check("read-only-options", "OPTIONS", fresh, 405)]
             database_read_only = server.accounts.verify_read_only()
@@ -376,7 +413,7 @@ def verify(args):
         for item in checks
     )
     receipt = {
-        "schema": 2, "fixture": DOMAIN, "bind": LOOPBACK,
+        "schema": 3, "fixture": DOMAIN, "bind": LOOPBACK,
         "fixture_source_sha256": hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),
         "database_read_only": database_read_only,
         "session_contracts": lifecycle,
@@ -403,8 +440,8 @@ def serve(args):
         print(f"HTTPS: https://{LOOPBACK}:{port}/", flush=True)
         print(f"Certificate: {cert}", flush=True)
         print("Synthetic session tokens, expire after 300 seconds:", flush=True)
-        for role, token in issued.items():
-            print(f"{role}: {token}", flush=True)
+        for (tenant, role), token in issued.items():
+            print(f"{tenant}/{role}: {token}", flush=True)
         print("Loopback-only; Ctrl+C to stop and remove the temporary certificate.", flush=True)
         try:
             server.serve_forever()
