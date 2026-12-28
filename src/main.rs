@@ -6,7 +6,7 @@ use auditglass::{
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
-    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review,
+    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review, traffic,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -36,6 +36,7 @@ const HELP: &str = concat!(
     "  auditglass sca --case CASE [--ecosystem npm|cargo] --lock FILE --osv FILE_OR_DIRECTORY [--output FILE]\n",
     "  auditglass sca-retest --case CASE [--ecosystem npm|cargo] --before LOCK --after LOCK --osv FILE_OR_DIRECTORY [--output FILE]\n",
     "  auditglass config-review --format dockerfile|kubernetes|npm-lock|cargo-metadata --input FILE [--output FILE]\n",
+    "  auditglass traffic-review --case CASE --har FILE [--contract FILE] [--output FILE]\n",
     "  auditglass mcp  (local stdio, read-only evidence analysis)\n",
     "All inputs are local UTF-8 files (BOM accepted); no network, credentials or command execution.\n",
     "SCA matches locked npm or crates.io dependencies against supplied local OSV metadata only; it performs no registry queries, installation or runtime assessment.\n",
@@ -263,6 +264,17 @@ fn json(value: &impl serde::Serialize) -> Result<String, &'static str> {
 fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static str> {
     let command = args.next().ok_or("expected command; see --help")?;
     let (data, path, code) = match command.to_str() {
+        Some("traffic-review") => {
+            let mut opts = options(args, &["--case", "--har", "--contract", "--output"])?;
+            let case = evidence_id(opts.remove("--case"))?;
+            let har = required_file(&mut opts, "--har")?;
+            let contract = take_path(&mut opts, "--contract");
+            let output = take_path(&mut opts, "--output");
+            let text = artifact::read_text(&har, traffic::MAX_HAR_BYTES)?;
+            let contract = contract.as_deref().map(read_bounded).transpose()?;
+            let result = traffic::review(&case, &text, contract.as_deref())?;
+            (json(&result)?, output, 0)
+        }
         Some("sca") => {
             let mut opts = options(
                 args,
