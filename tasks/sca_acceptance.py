@@ -217,6 +217,109 @@ def verify_full(report, expected, files, records, bytes_read):
     require(report["matched_packages"] == len(expected), "Unique matching package-version count mismatch")
 
 
+def verify_transition_matrix(exe, root):
+    """Use an independently labeled state-pair matrix, not the engine as oracle."""
+    from itertools import product
+
+    package_a, package_b = "auditglass-matrix-a", "auditglass-matrix-b"
+    adv_a, adv_b = "ADVISORY-MATRIX-A", "ADVISORY-MATRIX-B"
+    a_old = (package_a, "1.0.0", adv_a)
+    a_new = (package_a, "1.1.0", adv_a)
+    b_old = (package_b, "1.0.0", adv_b)
+    for ecosystem, osv_ecosystem in (("npm", "npm"), ("cargo", "crates.io")):
+        # Each explicit state contains independently specified expected
+        # exact row keys and unknown-record counts. No inferred remediation.
+        states = {
+            "fixed": ([(package_a, "2.0.0", True)], {}, 0),
+            "old": ([(package_a, "1.0.0", True)], {a_old: 1}, 0),
+            "old-reencoded": ([(package_a, "1.0.0", True)], {a_old: 1}, 0),
+            "other-affected-version": ([(package_a, "1.1.0", True)], {a_new: 1}, 0),
+            "replacement": ([(package_b, "1.0.0", True)], {b_old: 1}, 0),
+            "both": ([(package_a, "1.0.0", True), (package_b, "1.0.0", True)],
+                     {a_old: 1, b_old: 1}, 0),
+            "unknown-origin": ([(package_a, "1.0.0", False)], {}, 1),
+            "partial": ([(package_a, "1.0.0", True), (package_b, "1.0.0", False)],
+                        {a_old: 1}, 1),
+            "same-package-two-versions": ([(package_a, "1.0.0", True), (package_a, "1.1.0", True)],
+                                          {a_old: 1, a_new: 1}, 0),
+        }
+        if ecosystem == "npm":
+            states["duplicate-installation"] = ([(package_a, "1.0.0", True)] * 2, {a_old: 2}, 0)
+        else:
+            # Cargo duplicate identities are ambiguous rather than two
+            # installations; they must become unknown, not a clean result.
+            states["duplicate-identity"] = ([(package_a, "1.0.0", True)] * 2, {}, 2)
+        records = [advisory(adv_a, package_a, ecosystem=osv_ecosystem,
+                            events=[{"introduced": "1.0.0"}, {"fixed": "2.0.0"}]),
+                   advisory(adv_b, package_b, ecosystem=osv_ecosystem,
+                            versions=["1.0.0"])]
+        feed = root / f"matrix-{ecosystem}.json"
+        payload = encoded(records)
+        feed.write_bytes(payload)
+        digest = hashlib.sha256(b"auditglass-osv-admitted-json-v1\0"
+                                + len(payload).to_bytes(8, "big") + payload).hexdigest()
+        paths = {}
+        for label, (rows, _, _) in states.items():
+            lock = root / f"matrix-{ecosystem}-{label}.lock"
+            paths[label] = lock
+            if ecosystem == "npm":
+                packages = {"": {"version": "0.0.0"}}
+                for i, (name, version, known) in enumerate(rows):
+                    item = entry(name, version) if known else {
+                        "version": version, "resolved": "file:../" + MARKER}
+                    packages[f"node_modules/parent-{i}/node_modules/{name}"] = item
+                lock.write_bytes(encoded({"lockfileVersion": 3, "packages": packages}))
+            else:
+                lines = ["version = 4"]
+                for name, version, known in rows:
+                    lines.extend(["[[package]]", f'name = "{name}"', f'version = "{version}"'])
+                    if known:
+                        lines.append('source = "registry+https://github.com/rust-lang/crates.io-index"')
+                lock.write_bytes(("\n".join(lines) + "\n").encode())
+            if label == "old-reencoded":
+                lock.write_bytes(lock.read_bytes() + b"\n")
+
+        def check_side(report, state):
+            rows, expected, unknown = state
+            actual = {(r["package"], r["version"], r["advisory_id"]): r["occurrences"]
+                      for r in report["findings"]}
+            require(len(actual) == len(report["findings"]) and actual == expected,
+                    f"{ecosystem}: matrix finding identity mismatch")
+            require(report["lock_records"] == len(rows)
+                    and report["unknown_lock_records"] == unknown,
+                    f"{ecosystem}: matrix coverage mismatch")
+        for left, right in product(states, repeat=2):
+            before, after = paths[left], paths[right]
+            run = subprocess.run([str(exe), "sca-retest", "--case", CASE,
+                                  "--ecosystem", ecosystem, "--before", str(before),
+                                  "--after", str(after), "--osv", str(feed)],
+                                 capture_output=True, timeout=30)
+            label = f"{ecosystem} {left} -> {right}"
+            require(run.returncode == 0 and MARKER.encode() not in run.stdout + run.stderr,
+                    f"{label}: paired matrix invocation failed")
+            pair = json.loads(run.stdout)
+            check_side(pair["before"], states[left])
+            check_side(pair["after"], states[right])
+            if {left, right} == {"old", "old-reencoded"}:
+                require(pair["before"] == pair["after"] and pair["lock_bytes_changed"],
+                        f"{label}: formatting-only change altered normalized evidence")
+            old, new = states[left][1], states[right][1]
+            retained = old.keys() & new.keys()
+            before_bytes, after_bytes = before.read_bytes(), after.read_bytes()
+            require(pair["retained_matches"] == len(retained)
+                    and pair["added_matches"] == len(new.keys() - old.keys())
+                    and pair["not_observed_after"] == len(old.keys() - new.keys())
+                    and pair["retained_metadata_changed"] == sum(old[k] != new[k] for k in retained)
+                    and pair["selected_ecosystem_advisories"] == 2
+                    and pair["selected_ecosystem_data_present"]
+                    and pair["lock_bytes_changed"] == (before_bytes != after_bytes)
+                    and pair["before_lock_sha256"] == hashlib.sha256(before_bytes).hexdigest()
+                    and pair["after_lock_sha256"] == hashlib.sha256(after_bytes).hexdigest()
+                    and pair["advisory_stream_sha256"] == digest,
+                    f"{label}: paired delta or receipt mismatch")
+        print(f"Paired SCA matrix: {ecosystem} {len(states) ** 2} directed state pairs, all expected rows, coverage and receipts matched.")
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python tasks/sca_acceptance.py PATH_TO_AUDITGLASS")
@@ -322,6 +425,8 @@ def main():
                                    "--osv", str(malformed)], capture_output=True, timeout=30)
         require(rejected.returncode != 0 and not rejected.stdout and MARKER.encode() not in rejected.stderr,
                 "Malformed OSV JSON was accepted or raw error content leaked")
+
+        verify_transition_matrix(exe, root)
 
     print("SCA acceptance: 13 locked records, 10 known package/version pairs, 5 exact matches -> 0 after synthetic version changes; 1 unknown lock row and 1 unsupported check retained. JSON object/array, directory and deflated ZIP matched expected evidence.")
 
