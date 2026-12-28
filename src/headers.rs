@@ -42,21 +42,39 @@ struct Cookies {
     no_same_site: usize,
     none_insecure: usize,
     malformed: usize,
+    host_prefix: usize,
+    secure_prefix: usize,
 }
 
 impl Cookies {
     fn observe(&mut self, value: &str) {
         let mut parts = value.split(';');
-        // Validate the name boundary but deliberately do not capture its text or value.
+        // A borrowed name is used only to classify a recognized prefix;
+        // never retain or export the name, value, Domain or Path.
         let pair = parts.next().unwrap_or_default();
-        if !matches!(pair.find('='), Some(i) if i > 0 && pair[..i].trim().bytes().all(token) && !pair[..i].trim().is_empty())
-        {
+        let Some((name, _)) = pair.split_once('=') else {
+            self.malformed += 1;
+            return;
+        };
+        let name = name.trim();
+        if name.is_empty() || !name.bytes().all(token) {
             self.malformed += 1;
             return;
         }
+        // RFC6265bis processing recognizes prefixes case-insensitively.
+        // This is a conservative declaration check, not a browser simulator.
+        let host_prefix = name
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("__Host-"));
+        let secure_prefix = name
+            .get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case("__Secure-"));
         let mut secure = false;
         let mut http_only = false;
         let mut same_site = "";
+        let mut domain_declared = false;
+        let mut path_count = 0usize;
+        let mut root_path = false;
         for attr in parts {
             let (key, v) = attr.trim().split_once('=').unwrap_or((attr.trim(), ""));
             if key.trim().eq_ignore_ascii_case("Secure") {
@@ -65,6 +83,11 @@ impl Cookies {
                 http_only = true;
             } else if key.trim().eq_ignore_ascii_case("SameSite") {
                 same_site = v.trim();
+            } else if key.trim().eq_ignore_ascii_case("Domain") {
+                domain_declared = true;
+            } else if key.trim().eq_ignore_ascii_case("Path") {
+                path_count += 1;
+                root_path = v.trim() == "/";
             }
         }
         let none = same_site.eq_ignore_ascii_case("None");
@@ -76,6 +99,10 @@ impl Cookies {
                 || same_site.eq_ignore_ascii_case("Lax")),
         );
         self.none_insecure += usize::from(none && !secure);
+        self.host_prefix += usize::from(
+            host_prefix && (!secure || domain_declared || path_count != 1 || !root_path),
+        );
+        self.secure_prefix += usize::from(secure_prefix && !secure);
     }
     fn finish(self, out: &mut Vec<Finding>) {
         use Severity::*;
@@ -107,6 +134,20 @@ impl Cookies {
                 Info,
                 "Explicit SameSite policy absent or invalid",
                 "cookie field(s) relied on client defaults; review cross-site requirements.",
+            ),
+            (
+                self.host_prefix,
+                "cookie.host-prefix",
+                Medium,
+                "Review host-prefixed cookie declaration",
+                "cookie field(s) did not declare Secure, exactly one Path=/, and no Domain attribute together; review prefix requirements. Actual browser acceptance and transport are not established.",
+            ),
+            (
+                self.secure_prefix,
+                "cookie.secure-prefix",
+                Medium,
+                "Review secure-prefixed cookie declaration",
+                "cookie field(s) lacked the required Secure attribute; actual browser acceptance and transport are not established.",
             ),
             (
                 self.none_insecure,
@@ -428,6 +469,30 @@ mod tests {
             assert!(r.iter().any(|f| f.id == k && f.detail.starts_with(n)));
         }
     }
+    #[test]
+    fn cookie_prefix_review_checks_only_declared_attributes() {
+        let report = analyze(concat!(
+            "Set-Cookie: __Host-PRIVATE=SECRET; Secure; Path=/\n",
+            "Set-Cookie: __host-PRIVATE=SECRET; Secure; Path=/; Domain=PRIVATE\n",
+            "Set-Cookie: __HOST-PRIVATE=SECRET; Secure; Path=/; Path=/\n",
+            "Set-Cookie: __Host-PRIVATE=SECRET; Secure\n",
+            "Set-Cookie: __Secure-PRIVATE=SECRET; HttpOnly\n",
+            "Set-Cookie: __secure-PRIVATE=SECRET; Secure\n",
+            "Set-Cookie: normal__Host-PRIVATE=SECRET; HttpOnly\n\n",
+        ))
+        .unwrap();
+        for (id, count) in [("cookie.host-prefix", "3 "), ("cookie.secure-prefix", "1 ")] {
+            assert!(
+                report
+                    .iter()
+                    .any(|f| f.id == id && f.detail.starts_with(count))
+            );
+        }
+        for finding in report {
+            assert!(!finding.detail.contains("PRIVATE") && !finding.detail.contains("SECRET"));
+        }
+    }
+
     #[test]
     fn actual_field_matching_and_framing_precedence() {
         assert!(ids("content-type: text/html\nX-Frame-Options: DENY\nCONTENT-security-POLICY: frame-ancestors *; frame-ancestors 'none'\n\n").contains(&"doc.framing"));
