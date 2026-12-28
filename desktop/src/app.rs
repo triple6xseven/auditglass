@@ -866,7 +866,7 @@ mod guide_tests {
                 Screen::Catalog,
             ] {
                 app.navigate(screen);
-                let output = ctx.run_ui(
+                let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -878,6 +878,8 @@ mod guide_tests {
                 );
                 assert!(!output.shapes.is_empty());
                 assert!(app.pending.is_none());
+                // This layout-only test has no GPU painter; discard texture updates explicitly.
+                output.textures_delta.clear();
             }
         }
         assert!(app.smoke_ready());
