@@ -56,5 +56,8 @@ fn main() {
     resource(&mut res, 14, 1, &group);
     let path = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo OUT_DIR")).join("auditglass.res");
     fs::write(&path, res).expect("write GUI icon resource");
-    println!("cargo::rustc-link-arg-bin=auditglass-desktop={}", path.display());
+    println!(
+        "cargo::rustc-link-arg-bin=auditglass-desktop={}",
+        path.display()
+    );
 }
