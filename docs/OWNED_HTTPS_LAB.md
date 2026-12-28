@@ -94,3 +94,30 @@ Both output files must be new paths; the verifier refuses to overwrite an
 existing file. Exit 0 means these specific contracts passed, 1 means a
 contract differed, and 2 means the fixture could not complete. Results do
 not prove general application security, exploitability, or complete coverage.
+
+## Multiple real fixture response captures
+
+```text
+python tasks/owned_https_lab.py verify --receipt lab-receipt.json --capture-dir lab-captures
+```
+
+This produces exactly 20 fixed synthetic GET response-header files (four
+routes, five identities) and a final `manifest.json` listing SHA-256 digests,
+labels and observed status codes. The exporter admits only the fixture's
+known security-header vocabulary; no arbitrary URLs, cookies, credentials,
+response bodies, or request fields are exported. Missing selected fields are
+not filled in; new unrecognized fields or values cause export failure. The
+output directory must be new. A partial directory without its final manifest
+is not a completed export. This is intentionally not an arbitrary capture tool.
+
+For the `web-evidence` CLI introduced in draft PR #9, supply selected files
+with opaque synthetic labels, or all twenty; an explicit missing label is
+also supported. Example from a shell in the repository root:
+
+```text
+auditglass web-evidence --case OWNED-FIXTURE --capture HOME lab-captures/home-anonymous.txt --capture ACCOUNT lab-captures/api-account-north-reader.txt --missing OTHER --output evidence.json
+```
+
+The fixture's separate 51 fixed regression controls remain the evidence for
+its asserted authorization and isolation contract; response header reports
+alone do not establish authorization, isolation or runtime exploitability.

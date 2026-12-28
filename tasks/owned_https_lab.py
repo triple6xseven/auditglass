@@ -301,6 +301,56 @@ def write_new(path, data):
             file.write(data)
 
 
+# Fixed public security-header vocabulary of this synthetic application.
+# The exporter does not accept a generic URL, arbitrary response field values,
+# cookies or authentication data. Fail closed if its fixture changes shape.
+CAPTURE_HEADER_VALUES = {
+    "content-type": {"application/json", "text/html; charset=utf-8"},
+    "strict-transport-security": {"max-age=31536000"},
+    "x-content-type-options": {"nosniff"},
+    "x-frame-options": {"DENY"},
+    "referrer-policy": {"no-referrer"},
+    "content-security-policy": {CSP},
+    "cache-control": {"no-store"},
+}
+CAPTURE_IGNORED_FIELDS = {"server", "date", "content-length", "connection", "www-authenticate"}
+CAPTURE_ROUTES = {"/": "home", "/api/account": "api-account", "/account": "account",
+                  "/api/admin-summary": "admin-summary"}
+
+
+def capture_response(status, headers):
+    if not 200 <= status <= 599:
+        raise RuntimeError("unexpected fixture response status")
+    lines = [f"HTTP/1.0 {status}"]
+    for name, value in headers:
+        key = name.lower()
+        if key in CAPTURE_IGNORED_FIELDS:
+            continue
+        if value not in CAPTURE_HEADER_VALUES.get(key, ()):
+            raise RuntimeError("fixture capture field outside admitted vocabulary")
+        # Preserve every selected occurrence and its observed value; do not
+        # fill in missing fields or substitute expected values.
+        lines.append(f"{key}: {value}")
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+
+
+def export_captures(directory, captures):
+    # No existing directory, files or symlinks are replaced. A failed write
+    # may leave a partial new directory; a final manifest marks completion.
+    directory.mkdir()
+    records = []
+    for label, route, identity, status, data in captures:
+        filename = label + ".txt"
+        write_new(directory / filename, data)
+        records.append({"id": label, "file": filename, "route": route,
+                        "identity": identity, "observed_status": status,
+                        "sha256": hashlib.sha256(data).hexdigest()})
+    manifest = {"schema": 1, "fixture": DOMAIN, "method": "GET", "count": len(records),
+                "coverage": "Selected response headers from owned synthetic HTTPS fixture only; no response body or credentials.",
+                "captures": records}
+    write_new(directory / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
+
+
 def content_matches(method, route, identity, expected, body):
     if method == "HEAD":
         return body == b""
@@ -346,6 +396,7 @@ def verify(args):
         worker.start()
         checks = []
         public_headers = None
+        captures = []
         try:
             for method in ("GET", "HEAD"):
                 for route, roles in CONTRACT.items():
@@ -369,6 +420,11 @@ def verify(args):
                             ),
                             "response_content_pass": content_matches(method, route, identity, expected, body),
                         })
+                        if method == "GET" and args.capture_dir is not None:
+                            label_identity = "anonymous" if identity is None else f"{tenant}-{role}"
+                            label = CAPTURE_ROUTES[route] + "-" + label_identity
+                            captures.append((label, route, label_identity, status,
+                                             capture_response(status, headers)))
                         if (method, route, role) == ("GET", "/", "anonymous"):
                             public_headers = (
                                 f"HTTP/1.0 {status} {reason}\r\n"
@@ -427,6 +483,8 @@ def verify(args):
     write_new(args.receipt, (json.dumps(receipt, indent=2) + "\n").encode())
     if public_headers is not None:
         write_new(args.headers_out, public_headers)
+    if args.capture_dir is not None:
+        export_captures(args.capture_dir, captures)
     print(json.dumps({key: value for key, value in receipt.items() if key != "checks"}, indent=2))
     return 0 if (
         passed == len(checks) and wrong_name and untrusted and database_read_only
@@ -469,6 +527,7 @@ def main():
     regression = modes.add_parser("verify", help="Run the fixed self-contained HTTPS regression")
     regression.add_argument("--receipt", type=pathlib.Path, help="New JSON report file")
     regression.add_argument("--headers-out", type=pathlib.Path, help="New public response header block")
+    regression.add_argument("--capture-dir", type=pathlib.Path, help="New directory of fixed synthetic GET response captures")
     regression.set_defaults(run=verify)
     args = parser.parse_args()
     try:
