@@ -3,6 +3,10 @@
 
 AuditGlass turns operator-supplied, bounded evidence into deterministic reports. The core CLI does not connect to websites; the desktop Live Web Check makes one explicitly authorized HEAD or GET (headers only), and Site Inventory maps HTML navigation on an owned local development instance. No browser profile inspection, credential capture, exploitation, arbitrary commands or post-exploitation. Use evidence from systems you own or are authorized to review. A finding is a configuration or observation to investigate, not proof of compromise; an empty report is not a security certification.
 
+## A result you can reproduce
+
+Use the [sample headers](examples/headers.txt) in the quick start below to generate a report without contacting a website. Change an input and [compare the two reports](#compare-and-verify-local-reports-v02) to see which rules differ. A missing observation does not establish that the issue was fixed.
+
 ## Quick start (Windows / Kali Linux)
 
 Install Rust stable using the official [Rust installation guide](https://www.rust-lang.org/tools/install). The core source targets Rust 1.90+ and edition 2024; the initial builds use Rust 1.101.0. In this directory:
@@ -20,7 +24,7 @@ cargo build --locked --release
 ./target/release/auditglass audit --case DEMO --headers examples/headers.txt --browser examples/browser.json --indicators examples/indicators.txt --format json
 ```
 
-CI is configured to compile and test on Windows and Linux and attach native executables to the successful workflow run. The project is MIT licensed.
+The [Windows and Linux verification run](https://github.com/triple6xseven/auditglass/actions/runs/52225472871) passed all six jobs. It built the CLI and desktop app, exercised synthetic native GUI and local fixtures, and compared the Windows and Linux CLI acceptance reports byte for byte. Download the build artifacts from the run; v0.18.0 is a source version, not a tagged release. The project is MIT licensed.
 
 ## Native desktop (v0.3)
 
@@ -141,8 +145,8 @@ Tests include malformed headers, strict JSON shape, size limits, case identifier
 
 ## Roadmap — not yet implemented
 
-- Persistent case history and evidence attachments with explicit retention/consent controls.
-- Import of signed, redacted reports from approved inventory and threat-intelligence providers; provenance and freshness tracked independently from severity.
+- Case snapshots can already be saved and compared ([Case Evidence](#case-evidence-v07)). Managed history and retained source attachments with explicit consent remain planned.
+- Local CycloneDX, Trivy, SARIF and ZAP imports are available ([External Reports](#external-reports-v06)). Signature-verified provider imports and independent provenance/freshness checks remain planned.
 - Optional bounded read-only enrichment against explicitly configured services, with operator review before any data leaves the machine.
 - Policy-as-data diagnostics, reproducible regression benchmarks, signed release artifacts, software bill of materials, and independently reviewed safeguards.
 - No arbitrary command or MCP execution, payload deployment, remote control, credential capture, exploitation automation, privilege escalation, or stealth/evasion. Future acquisition is bounded and explicitly authorized.
