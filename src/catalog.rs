@@ -55,6 +55,11 @@ pub const RULES: &[RuleDescriptor] = &[
         "Cross-origin script references"
     ),
     rule!(
+        "cookie.host-prefix",
+        "response-headers",
+        "Host-prefixed cookie declaration does not meet explicit attribute policy"
+    ),
+    rule!(
         "cookie.httponly",
         "response-headers",
         "HttpOnly flag missing"
@@ -70,6 +75,11 @@ pub const RULES: &[RuleDescriptor] = &[
         "Explicit SameSite policy absent or invalid"
     ),
     rule!("cookie.secure", "response-headers", "Secure flag missing"),
+    rule!(
+        "cookie.secure-prefix",
+        "response-headers",
+        "Secure-prefixed cookie lacks Secure attribute"
+    ),
     rule!(
         "cookie.unparsed",
         "response-headers",

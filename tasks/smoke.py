@@ -51,3 +51,7 @@ with tempfile.TemporaryDirectory(prefix="AuditGlass тест ") as scratch:
     # JSON serialization is Python canonical here; equality includes all native tool outputs.
     acceptance.write_bytes(json.dumps({"report":json.loads(report),"comparison":comparison,"receipt":receipt},sort_keys=True,separators=(",",":")).encode("utf-8")+b"\n")
 print("Packaged smoke passed: CRLF, UTF-8 BOM, Cyrillic filename, no overwrite, redaction")
+
+# Review the packaged binary's local cookie prefix policy without networking.
+subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("cookie_prefix_acceptance.py")), str(exe)],
+               check=True, timeout=120)
