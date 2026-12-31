@@ -17,7 +17,7 @@ const MAX_RANGES: usize = 1024;
 const MAX_EVENTS: usize = 4096;
 const MAX_ITEMS: usize = 100_000;
 
-fn identifier(value: &Value) -> Result<&str, &'static str> {
+pub(super) fn identifier(value: &Value) -> Result<&str, &'static str> {
     value
         .as_str()
         .filter(|s| {
