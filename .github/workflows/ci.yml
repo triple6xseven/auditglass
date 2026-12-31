@@ -151,6 +151,17 @@ jobs:
       - name: Native GUI smoke (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 timeout 20s desktop/target/release/auditglass-desktop --smoke
+      - name: Verify packaged Windows desktop icon
+        if: runner.os == 'Windows'
+        run: python tasks/desktop_icon_acceptance.py desktop/target/release/auditglass-desktop.exe
+      - name: Render software UI preview (Linux)
+        if: runner.os == 'Linux'
+        run: cargo +stable run --locked --manifest-path desktop/Cargo.toml --example headless_preview -- desktop/target/auditglass-preview.png
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: auditglass-ui-preview
+          path: desktop/target/auditglass-preview.png
       - name: Native GUI smoke (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

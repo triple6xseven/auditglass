@@ -107,9 +107,70 @@ impl Screen {
     }
 }
 
+// A single navigation registry owns the ordering and grouping of all screens.
+// Groups change presentation only: selecting a screen never starts a job.
+const GROUPS: &[(&str, &[Screen])] = &[
+    (
+        "Review files",
+        &[
+            Screen::Core(Page::Audit),
+            Screen::Sca,
+            Screen::Source,
+            Screen::Config,
+            Screen::Review,
+        ],
+    ),
+    (
+        "Web & host",
+        &[
+            Screen::Live,
+            Screen::Crawl,
+            Screen::Map,
+            Screen::Lab,
+            Screen::Network,
+            Screen::Verification,
+        ],
+    ),
+    (
+        "Cases & reports",
+        &[
+            Screen::Imports,
+            Screen::Assets,
+            Screen::Bundle,
+            Screen::Cases,
+            Screen::Core(Page::Compare),
+            Screen::Core(Page::Integrity),
+        ],
+    ),
+    (
+        "Workflow",
+        &[Screen::Plan, Screen::ReviewRun, Screen::Catalog],
+    ),
+];
+
+fn group_of(screen: Screen) -> Option<usize> {
+    GROUPS
+        .iter()
+        .position(|(_, screens)| screens.contains(&screen))
+}
+
+fn matches_screen(screen: Screen, query: &str) -> bool {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let text = format!("{} {}", screen.title(), screen.description()).to_ascii_lowercase();
+    query
+        .split_ascii_whitespace()
+        .all(|word| text.contains(word))
+}
+
 pub struct Workbench {
     theme: Theme,
     screen: Screen,
+    navigation_group: Option<usize>,
+    navigation_filter: String,
+    brand: egui::TextureHandle,
     lab: LabState,
     assets: AssetsState,
     live: LiveState,
@@ -146,6 +207,16 @@ impl Workbench {
             } else {
                 Screen::Guide
             },
+            navigation_group: if demo || smoke { Some(0) } else { None },
+            navigation_filter: String::new(),
+            brand: ctx.load_texture(
+                "auditglass-split-prism",
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [crate::icon::SIZE; 2],
+                    &crate::icon::rgba(),
+                ),
+                egui::TextureOptions::LINEAR,
+            ),
             lab: LabState::default(),
             assets: AssetsState::default(),
             live: LiveState::default(),
@@ -316,162 +387,390 @@ impl Workbench {
 }
 
 impl Workbench {
+    fn navigate(&mut self, screen: Screen) {
+        if self.screen == Screen::Network && screen != Screen::Network {
+            self.network.pause();
+        }
+        self.screen = screen;
+        self.navigation_group = group_of(screen);
+    }
+
+    fn navigation(&mut self, ui: &mut egui::Ui, p: theme::Palette) -> bool {
+        ui.label(RichText::new("WORKSPACES").small().strong().color(p.muted));
+        let search_label = ui.label("Find a tool").id;
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.navigation_filter)
+                    .hint_text("e.g. Cargo, reports")
+                    .char_limit(96)
+                    .desired_width((ui.available_width() - 34.0).max(64.0)),
+            )
+            .labelled_by(search_label);
+            if ui.button("Clear").clicked() {
+                self.navigation_filter.clear();
+            }
+        });
+        ui.separator();
+        let filtering = !self.navigation_filter.trim().is_empty();
+        let mut selected = None;
+        let mut matches = 0;
+        if matches_screen(Screen::Guide, &self.navigation_filter) {
+            matches += 1;
+            if ui
+                .selectable_label(self.screen == Screen::Guide, "Start Here")
+                .clicked()
+            {
+                selected = Some(Screen::Guide);
+            }
+        }
+        for (index, (title, screens)) in GROUPS.iter().enumerate() {
+            let count = screens
+                .iter()
+                .filter(|screen| matches_screen(**screen, &self.navigation_filter))
+                .count();
+            if count == 0 {
+                continue;
+            }
+            matches += count;
+            let open = filtering || self.navigation_group == Some(index);
+            ui.add_space(6.0);
+            if ui
+                .selectable_label(
+                    open,
+                    RichText::new(format!("{}  {}", title, count)).strong(),
+                )
+                .clicked()
+                && !filtering
+            {
+                self.navigation_group = if open { None } else { Some(index) };
+            }
+            if open {
+                ui.indent(("nav-group", index), |ui| {
+                    for &screen in *screens {
+                        if matches_screen(screen, &self.navigation_filter)
+                            && ui
+                                .selectable_label(self.screen == screen, screen.title())
+                                .on_hover_text(screen.description())
+                                .clicked()
+                        {
+                            selected = Some(screen);
+                        }
+                    }
+                });
+            }
+        }
+        if filtering && matches == 0 {
+            ui.label(
+                RichText::new("No matching tools. Clear the filter to browse all workspaces.")
+                    .color(p.muted),
+            );
+        }
+        if let Some(screen) = selected {
+            self.navigate(screen);
+            return true;
+        }
+        false
+    }
+
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Settings", |ui| {
+            ui.label("Appearance");
+            for theme in Theme::ALL {
+                if ui
+                    .selectable_label(self.theme == theme, theme.name())
+                    .clicked()
+                {
+                    self.theme = theme;
+                    theme.apply(ui.ctx());
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .add_enabled(
+                    self.pending.is_none(),
+                    egui::Button::new("Load synthetic demo"),
+                )
+                .clicked()
+            {
+                self.navigate(Screen::Core(Page::Audit));
+                self.start(Job::Demo, ui.ctx());
+                ui.close();
+            }
+        });
+    }
+
+    fn form_card(&mut self, ui: &mut egui::Ui, page: Page, p: theme::Palette) {
+        theme::card(p).show(ui, |ui| {
+            ui.label(
+                RichText::new("INPUT / LOCAL FILES")
+                    .strong()
+                    .color(p.accent2),
+            );
+            ui.separator();
+            if let Some(job) = forms::show(ui, &mut self.forms, page, self.pending.is_some()) {
+                self.start(job, ui.ctx());
+            }
+        });
+    }
+
+    fn result_card(&mut self, ui: &mut egui::Ui, p: theme::Palette) {
+        theme::card(p).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(self.result.as_deref().map_or("RESULT / WAITING", Self::result_label)).strong().color(p.accent2));
+                if ui.add_enabled(self.pending.is_none() && self.result.is_some(), egui::Button::new("Clear result")).clicked() {
+                    self.result = None;
+                    self.notice = "Result cleared from this session.";
+                    self.error = false;
+                }
+            });
+            ui.separator();
+            self.export_toolbar(ui);
+            if let Some(result) = &self.result {
+                views::show(ui, result, p);
+            } else {
+                ui.add_space(20.0);
+                ui.heading("No result yet");
+                ui.label(RichText::new("Choose local artifacts and run an analysis, or load the synthetic demonstration from Settings.").color(p.muted));
+            }
+        });
+    }
+
+    fn specialized(&mut self, ui: &mut egui::Ui, p: theme::Palette) {
+        match self.screen {
+            Screen::Guide => {
+                ui.label(RichText::new("WHAT DO YOU HAVE?").strong().color(p.accent2));
+                ui.add_space(8.);
+                for (screen, title, detail) in [
+                    (
+                        Screen::Sca,
+                        "I have a JavaScript / Node or Rust / Cargo project",
+                        "Choose package-lock.json or Cargo.lock with its matching OSV advisory dataset; see locked dependency versions and published fix endpoints.",
+                    ),
+                    (
+                        Screen::Crawl,
+                        "I have a local development website",
+                        "Enter its local port and path; map navigation and response coverage.",
+                    ),
+                    (
+                        Screen::Live,
+                        "I have one authorized HTTPS endpoint",
+                        "Inspect response security headers without downloading a page.",
+                    ),
+                    (
+                        Screen::Map,
+                        "I have exported private HTML pages",
+                        "Pair files with route labels to see the navigation graph offline.",
+                    ),
+                    (
+                        Screen::Source,
+                        "I have application source code",
+                        "Choose Python, JavaScript, TypeScript, TSX, Java or PHP. Files are inspected, not run.",
+                    ),
+                    (
+                        Screen::ReviewRun,
+                        "I am repeating a project review",
+                        "Select the local source/configuration files and previous run to reuse unchanged results.",
+                    ),
+                    (
+                        Screen::Bundle,
+                        "I have completed review reports",
+                        "Combine normalized results and compare versions by component.",
+                    ),
+                ] {
+                    ui.group(|ui| {
+                        ui.label(RichText::new(title).strong());
+                        ui.label(detail);
+                        if ui.button(screen.title()).clicked() {
+                            self.navigate(screen);
+                        }
+                    });
+                    ui.add_space(4.);
+                }
+                ui.separator();
+                ui.label("On Windows, start auditglass-desktop.exe. The other executables are CLI tools; tasks/*.py are development tests, not required. The SQL / CVE Review Python chooser is only for inspecting Python source you already own.");
+                ui.hyperlink_to(
+                    "Public OSV npm advisory database (ZIP)",
+                    "https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip",
+                );
+                ui.hyperlink_to(
+                    "Project guide",
+                    "https://github.com/triple6xseven/auditglass#readme",
+                );
+            }
+            Screen::Sca => sca_view::show(ui, &mut self.sca, p),
+            Screen::Lab => lab_view::show(ui, &mut self.lab, p),
+            Screen::Assets => assets_view::show(ui, &mut self.assets, p),
+            Screen::Live => live_view::show(ui, &mut self.live, p),
+            Screen::Network => network_view::show(ui, &mut self.network, p),
+            Screen::Review => review_view::show(ui, &mut self.review, p),
+            Screen::Plan => plan_view::show(ui, &mut self.plan, p),
+            Screen::Imports => import_view::show(ui, &mut self.imports, p),
+            Screen::Cases => case_view::show(ui, &mut self.cases, p),
+            Screen::Config => config_view::show(ui, &mut self.config, p),
+            Screen::Verification => verification_view::show(ui, &mut self.verification, p),
+            Screen::Source => source_view::show(ui, &mut self.source, p),
+            Screen::Crawl => crawler_view::show(ui, &mut self.crawl, p),
+            Screen::Map => site_map_view::show(ui, &mut self.site_map, p),
+            Screen::Bundle => bundle_view::show(ui, &mut self.bundle, p),
+            Screen::ReviewRun => review_run_view::show(ui, &mut self.review_run, p),
+            Screen::Catalog => {
+                ui.label(
+                    RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS")
+                        .strong()
+                        .color(p.accent2),
+                );
+                let label = ui.label("Filter rules").id;
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.rule_filter)
+                        .hint_text("Rule, source or observation")
+                        .char_limit(128),
+                )
+                .labelled_by(label);
+                let filter = self.rule_filter.to_ascii_lowercase();
+                let matching = auditglass::catalog::RULES.iter().filter(|r| {
+                    filter.is_empty()
+                        || r.id.contains(&filter)
+                        || r.source.contains(&filter)
+                        || r.observation.to_ascii_lowercase().contains(&filter)
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "{} / {} rules",
+                        matching.clone().count(),
+                        auditglass::catalog::RULES.len()
+                    ))
+                    .color(p.muted),
+                );
+                for rule in matching {
+                    ui.group(|ui| {
+                        ui.monospace(rule.id);
+                        ui.label(rule.observation);
+                        ui.label(RichText::new(rule.source).small().color(p.muted));
+                    });
+                }
+            }
+            Screen::Core(_) => {}
+        }
+    }
+
+    fn workspace(&mut self, ui: &mut egui::Ui, p: theme::Palette) {
+        ui.set_width(ui.available_width());
+        ui.label(
+            RichText::new(group_of(self.screen).map_or("WORKSPACE", |g| GROUPS[g].0))
+                .small()
+                .strong()
+                .color(p.accent2),
+        );
+        ui.heading(RichText::new(self.screen.title()).size(24.0));
+        ui.label(RichText::new(self.screen.description()).color(p.muted));
+        ui.add_space(6.0);
+        let height = ui.available_height().max(80.0);
+        if let Screen::Core(page) = self.screen {
+            if ui.available_width() >= 840.0 {
+                ui.columns(2, |columns| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("ag-form", page.name()))
+                        .max_height(height)
+                        .show(&mut columns[0], |ui| self.form_card(ui, page, p));
+                    egui::ScrollArea::vertical()
+                        .id_salt(("ag-result", page.name()))
+                        .max_height(height)
+                        .show(&mut columns[1], |ui| self.result_card(ui, p));
+                });
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt(("ag-core-stacked", page.name()))
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        self.form_card(ui, page, p);
+                        ui.add_space(10.0);
+                        self.result_card(ui, p);
+                    });
+            }
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(("ag-specialized", self.screen.title()))
+                .max_height(height)
+                .show(ui, |ui| {
+                    theme::card(p).show(ui, |ui| self.specialized(ui, p));
+                });
+        }
+    }
+
     pub fn render(&mut self, ui: &mut egui::Ui) {
         let p = self.theme.palette();
-        egui::Frame::new().fill(p.background).inner_margin(egui::Margin::same(20)).show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("AUDIT").size(30.0).strong().color(p.text));
-                ui.label(RichText::new("GLASS").size(30.0).strong().color(p.accent));
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("LOCAL EVIDENCE WORKBENCH").small().strong().color(p.muted));
-                    ui.label(RichText::new(concat!(env!("CARGO_PKG_VERSION"), "  /  RUST NATIVE")).monospace().small().color(p.accent2));
+        egui::Frame::new()
+            .fill(p.background)
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ui.horizontal_wrapped(|ui| {
+                    ui.image((self.brand.id(), egui::vec2(34.0, 34.0)));
+                    ui.label(RichText::new("AUDIT").size(29.0).strong().color(p.text));
+                    ui.label(RichText::new("GLASS").size(29.0).strong().color(p.accent));
+                    ui.label(
+                        RichText::new(concat!("EVIDENCE WORKBENCH / ", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .monospace()
+                            .color(p.muted),
+                    );
+                    self.settings(ui);
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(if self.screen==Screen::Live {"MANUAL REQUEST"} else {"LOCAL FIRST"}).color(p.accent2).strong());
-                });
-            });
-            ui.add_space(10.0);
-            ui.separator();
-            ui.add_space(10.0);
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(egui::vec2(180.0,ui.available_height()-44.0),egui::Layout::top_down(egui::Align::Min),|ui| {
-                    ui.set_width(180.0);
-                    let rail_height=ui.available_height().max(80.0);
-                    egui::ScrollArea::vertical().id_salt("ag-navigation").max_height(rail_height).show(ui,|ui| {
-                    ui.label(RichText::new("WORKSPACE").small().strong().color(p.muted));
-                    ui.add_space(8.0);
-                    for screen in [Screen::Guide,Screen::Sca,Screen::Plan,Screen::Verification,Screen::Crawl,Screen::Map,Screen::Bundle,Screen::ReviewRun,Screen::Source,Screen::Config,Screen::Cases,Screen::Imports,Screen::Core(Page::Audit),Screen::Live,Screen::Lab,Screen::Assets,Screen::Core(Page::Compare),Screen::Core(Page::Integrity),Screen::Network,Screen::Review,Screen::Catalog] {
-                        ui.add_space(1.0);
-                        if ui.selectable_label(self.screen==screen,screen.title()).clicked() {
-                            if self.screen==Screen::Network && screen!=Screen::Network { self.network.pause(); }
-                            self.screen=screen;
-                        }
-                    }
-                    ui.add_space(20.0);
+                ui.horizontal_wrapped(|ui| {
+                    let mode = match self.screen {
+                        Screen::Live => "EXPLICIT MANUAL HTTPS CHECK",
+                        Screen::Crawl | Screen::Verification => "OWNED LOCAL LAB",
+                        Screen::Network => "OWN-HOST METADATA",
+                        _ => "LOCAL EVIDENCE",
+                    };
+                    ui.label(RichText::new(mode).small().strong().color(p.accent2));
                     ui.separator();
-                    ui.label(RichText::new("APPEARANCE").small().strong().color(p.muted));
-                    for theme in Theme::ALL {
-                        if ui.selectable_label(self.theme==theme,theme.name()).clicked() {
-                            self.theme=theme;
-                            theme.apply(ui.ctx());
-                        }
+                    if self.pending.is_some() {
+                        ui.spinner();
                     }
-                    ui.add_space(20.0);
-                    if ui.add_enabled(self.pending.is_none(),egui::Button::new("Load synthetic demo")).clicked() {
-                        self.network.pause();
-                        self.screen=Screen::Core(Page::Audit);
-                        self.start(Job::Demo,ui.ctx());
-                    }
-                    if ui.add_enabled(self.pending.is_none() && self.result.is_some(),egui::Button::new("Clear result")).clicked() {
-                        self.result=None; self.notice="Result cleared from this session."; self.error=false;
-                    }
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("Local by default.\nExplicit local lab / authorized checks.\nSession-only workspace.").small().color(p.muted));
-                    });
-                });
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.heading(RichText::new(self.screen.title()).size(24.0));
-                    ui.label(RichText::new(self.screen.description()).color(p.muted));
-                    ui.add_space(8.0);
-                    let height=(ui.available_height()-155.0).max(100.0);
-                    if let Screen::Core(page)=self.screen {
-                    ui.columns(2,|columns| {
-                        theme::card(p).show(&mut columns[0],|ui| {
-                            ui.label(RichText::new("INPUT / LOCAL FILES").strong().color(p.accent2));
-                            ui.separator();
-                            egui::ScrollArea::vertical().id_salt("ag-form").max_height(height).show(ui,|ui| {
-                                if let Some(job)=forms::show(ui,&mut self.forms,page,self.pending.is_some()) {
-                                    self.start(job,ui.ctx());
-                                }
-                            });
-                        });
-                        theme::card(p).show(&mut columns[1],|ui| {
-                            ui.label(RichText::new(self.result.as_deref().map_or("RESULT / WAITING",Self::result_label)).strong().color(p.accent2));
-                            ui.separator();
-                            self.export_toolbar(ui);
-                            egui::ScrollArea::vertical().id_salt("ag-result").max_height(height-30.0).show(ui,|ui| {
-                                if let Some(result)=&self.result {
-                                    views::show(ui,result,p);
-                                } else {
-                                    ui.add_space(40.0);
-                                    ui.heading("No result yet");
-                                    ui.label(RichText::new("Choose local artifacts and run an analysis, or load the synthetic demonstration.").color(p.muted));
-                                }
-                            });
-                        });
-                    });
-                    ui.add_space(12.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if self.pending.is_some() { ui.spinner(); }
-                        let color=if self.error{egui::Color32::from_rgb(248,145,145)} else {p.accent2};
-                        ui.label(RichText::new(self.notice).color(color));
-                    });
+                    let color = if self.error {
+                        egui::Color32::from_rgb(248, 145, 145)
                     } else {
-                        theme::card(p).show(ui,|ui| {
-                            egui::ScrollArea::vertical().id_salt("ag-specialized").max_height(height).show(ui,|ui| {
-                                match self.screen {
-                                    Screen::Guide=>{
-                                        ui.label(RichText::new("WHAT DO YOU HAVE?").strong().color(p.accent2));
-                                        ui.add_space(8.);
-                                        for (screen,title,detail) in [
-                                            (Screen::Sca,"I have a JavaScript / Node or Rust / Cargo project","Choose package-lock.json or Cargo.lock with its matching OSV advisory dataset; see locked dependency versions and published fix endpoints."),
-                                            (Screen::Crawl,"I have a local development website","Enter its local port and path; map navigation and response coverage."),
-                                            (Screen::Live,"I have one authorized HTTPS endpoint","Inspect response security headers without downloading a page."),
-                                            (Screen::Map,"I have exported private HTML pages","Pair files with route labels to see the navigation graph offline."),
-                                            (Screen::Source,"I have application source code","Choose Python, JavaScript, TypeScript, TSX, Java or PHP. Files are inspected, not run."),
-                                            (Screen::ReviewRun,"I am repeating a project review","Select the local source/configuration files and previous run to reuse unchanged results."),
-                                            (Screen::Bundle,"I have completed review reports","Combine normalized results and compare versions by component."),
-                                        ] {
-                                            ui.group(|ui|{
-                                                ui.label(RichText::new(title).strong());
-                                                ui.label(detail);
-                                                if ui.button(screen.title()).clicked(){ self.screen=screen; }
-                                            });
-                                            ui.add_space(4.);
-                                        }
-                                        ui.separator();
-                                        ui.label("On Windows, start auditglass-desktop.exe. The other executables are CLI tools; tasks/*.py are development tests, not required. The SQL / CVE Review Python chooser is only for inspecting Python source you already own.");
-                                        ui.hyperlink_to("Public OSV npm advisory database (ZIP)", "https://storage.googleapis.com/osv-vulnerabilities/npm/all.zip");
-                                        ui.hyperlink_to("Project guide", "https://github.com/triple6xseven/auditglass#readme");
-                                    },
-                                    Screen::Sca=>sca_view::show(ui,&mut self.sca,p),
-                                    Screen::Lab=>lab_view::show(ui,&mut self.lab,p),
-                                    Screen::Assets=>assets_view::show(ui,&mut self.assets,p),
-                                    Screen::Live=>live_view::show(ui,&mut self.live,p),
-                                    Screen::Network=>network_view::show(ui,&mut self.network,p),
-                                    Screen::Review=>review_view::show(ui,&mut self.review,p),
-                                    Screen::Plan=>plan_view::show(ui,&mut self.plan,p),
-                                    Screen::Imports=>import_view::show(ui,&mut self.imports,p),
-                                    Screen::Cases=>case_view::show(ui,&mut self.cases,p),
-                                    Screen::Config=>config_view::show(ui,&mut self.config,p),
-                                    Screen::Verification=>verification_view::show(ui,&mut self.verification,p),
-                                    Screen::Source=>source_view::show(ui,&mut self.source,p),
-                                    Screen::Crawl=>crawler_view::show(ui,&mut self.crawl,p),
-                                    Screen::Map=>site_map_view::show(ui,&mut self.site_map,p),
-                                    Screen::Bundle=>bundle_view::show(ui,&mut self.bundle,p),
-                                    Screen::ReviewRun=>review_run_view::show(ui,&mut self.review_run,p),
-                                    Screen::Catalog=>{
-                                        ui.label(RichText::new("BUILT-IN RULES / LOCAL OBSERVATIONS").strong().color(p.accent2));
-                                        ui.add(egui::TextEdit::singleline(&mut self.rule_filter).hint_text("Filter by rule, source or observation").char_limit(128));
-                                        let filter=self.rule_filter.to_ascii_lowercase();
-                                        let matching=auditglass::catalog::RULES.iter().filter(|r|filter.is_empty()||r.id.contains(&filter)||r.source.contains(&filter)||r.observation.to_ascii_lowercase().contains(&filter));
-                                        ui.label(RichText::new(format!("{} / {} rules",matching.clone().count(),auditglass::catalog::RULES.len())).color(p.muted));
-                                        for rule in matching {
-                                            ui.group(|ui|{ui.monospace(rule.id);ui.label(rule.observation);ui.label(RichText::new(rule.source).small().color(p.muted));});
-                                        }
-                                    },
-                                    Screen::Core(_)=>{}
-                                }
-                            });
-                        });
-                    }
+                        p.muted
+                    };
+                    ui.label(RichText::new(self.notice).small().color(color));
                 });
+                ui.separator();
+                ui.add_space(6.0);
+                if ui.available_width() < 790.0 {
+                    ui.menu_button("Browse workspaces", |ui| {
+                        ui.set_min_width(220.0);
+                        if egui::ScrollArea::vertical()
+                            .id_salt("ag-nav-compact")
+                            .max_height(380.0)
+                            .show(ui, |ui| self.navigation(ui, p))
+                            .inner
+                        {
+                            ui.close();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    self.workspace(ui, p);
+                } else {
+                    let height = ui.available_height().max(80.0);
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(212.0, height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(212.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("ag-navigation")
+                                    .max_height(height)
+                                    .show(ui, |ui| self.navigation(ui, p));
+                            },
+                        );
+                        ui.separator();
+                        ui.vertical(|ui| self.workspace(ui, p));
+                    });
+                }
             });
-        });
     }
 }
 
@@ -510,6 +809,82 @@ impl eframe::App for Workbench {
 #[cfg(test)]
 mod guide_tests {
     use super::*;
+    #[test]
+    fn all_workspaces_have_one_group_and_search_finds_existing_screen() {
+        let screens: Vec<_> = GROUPS
+            .iter()
+            .flat_map(|(_, screens)| screens.iter().copied())
+            .collect();
+        assert_eq!(screens.len() + 1, 21);
+        for screen in &screens {
+            assert_eq!(
+                screens
+                    .iter()
+                    .filter(|candidate| *candidate == screen)
+                    .count(),
+                1
+            );
+            assert!(group_of(*screen).is_some());
+            assert!(matches_screen(*screen, screen.title()));
+        }
+        for page in Page::ALL {
+            assert!(screens.contains(&Screen::Core(page)));
+        }
+        assert!(matches_screen(Screen::Sca, "Cargo"));
+        assert!(!matches_screen(Screen::Sca, "not-a-real-workspace"));
+        assert!(group_of(Screen::Guide).is_none());
+    }
+
+    #[test]
+    fn navigation_preserves_forms_and_does_not_start_a_job() {
+        let ctx = egui::Context::default();
+        let mut app = Workbench::new(&ctx, false, false);
+        app.forms.case_id = "KEEP-ME".into();
+        for (_, group) in GROUPS {
+            for screen in *group {
+                app.navigate(*screen);
+                assert!(app.screen == *screen);
+                assert_eq!(app.navigation_group, group_of(*screen));
+                assert!(app.pending.is_none());
+            }
+        }
+        app.navigate(Screen::Guide);
+        assert_eq!(app.forms.case_id, "KEEP-ME");
+    }
+
+    #[test]
+    fn shell_renders_default_minimum_and_compact_viewports_without_starting_jobs() {
+        let ctx = egui::Context::default();
+        let mut app = Workbench::new(&ctx, true, false);
+        for (w, h) in [(1220.0, 800.0), (860.0, 600.0), (574.0, 400.0)] {
+            for screen in [
+                Screen::Guide,
+                Screen::Core(Page::Audit),
+                Screen::Core(Page::Compare),
+                Screen::Core(Page::Integrity),
+                Screen::Sca,
+                Screen::Catalog,
+            ] {
+                app.navigate(screen);
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(w, h),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.render(ui),
+                );
+                assert!(!output.shapes.is_empty());
+                assert!(app.pending.is_none());
+                // This layout-only test has no GPU painter; discard texture updates explicitly.
+                output.textures_delta.clear();
+            }
+        }
+        assert!(app.smoke_ready());
+    }
+
     #[test]
     fn normal_start_has_guide_and_demo_stays_compatible() {
         let ctx = egui::Context::default();

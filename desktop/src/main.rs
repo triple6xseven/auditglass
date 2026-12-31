@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-use auditglass_desktop::{app::Workbench, egui};
+use auditglass_desktop::{app::Workbench, egui, icon};
 #[cfg(windows)]
 fn windows_wgpu() -> eframe::WgpuConfiguration {
     let mut config = eframe::WgpuConfiguration::default();
@@ -23,6 +23,7 @@ fn main() -> eframe::Result {
         wgpu_options: windows_wgpu(),
         viewport: egui::ViewportBuilder::default()
             .with_title("AuditGlass — local evidence workbench")
+            .with_icon(icon::window_icon())
             .with_inner_size([1220.0, 800.0])
             .with_min_inner_size([860.0, 600.0]),
         ..Default::default()
