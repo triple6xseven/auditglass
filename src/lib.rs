@@ -27,6 +27,7 @@ pub mod scope;
 pub mod snapshot;
 pub mod source_review;
 pub mod sql_review;
+pub mod traffic;
 pub mod verification;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
