@@ -6,7 +6,7 @@ use auditglass::{
     catalog, compare, config, exploit_refs, imports,
     plan::Profile,
     plan_io::{self, PlanPaths},
-    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review,
+    receipt, report, review_run, sca, scope, snapshot, source_review, sql_review, web_evidence,
 };
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -17,6 +17,7 @@ const HELP: &str = concat!(
     "AuditGlass 0.18 — local defensive web evidence analysis\n",
     "  auditglass audit --case CASE [--headers FILE] [--browser FILE] [--indicators FILE] [--advisories FILE] [--format json|markdown|html|csv] [--output FILE]\n",
     "  auditglass compare --before FILE --after FILE [--output FILE]\n",
+    "  auditglass web-evidence --case CASE [--capture ID FILE | --missing ID]... [--output FILE]\n",
     "  auditglass receipt --report FILE [--output FILE]\n",
     "  auditglass verify --report FILE --sha256 HASH [--output FILE]\n",
     "  auditglass assets --inventory FILE [--asset LABEL] [--port PORT] [--transport tcp|udp] [--product TEXT] [--observed-after UNIX_SECONDS] [--output FILE]\n",
@@ -247,6 +248,52 @@ fn review_run_args(
         paths,
         output,
     })
+}
+
+fn web_evidence_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(web_evidence::Report, Option<PathBuf>), &'static str> {
+    let mut case = None;
+    let mut output = None;
+    let mut paths = BTreeMap::new();
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--case") if case.is_none() => case = Some(evidence_id(args.next())?),
+            Some("--output") if output.is_none() => output = Some(evidence_file(args.next())?),
+            Some("--capture" | "--missing") => {
+                if paths.len() >= web_evidence::MAX_CAPTURES {
+                    return Err("too many web evidence capture labels");
+                }
+                let id = evidence_id(args.next())?;
+                let path = if flag == "--capture" {
+                    Some(evidence_file(args.next())?)
+                } else {
+                    None
+                };
+                if paths.insert(id, path).is_some() {
+                    return Err("duplicate capture label");
+                }
+            }
+            _ => return Err("unknown or duplicate web evidence option; see --help"),
+        }
+    }
+    let case = case.ok_or("missing case id")?;
+    let mut data = Vec::with_capacity(paths.len());
+    for (id, path) in paths {
+        let text = path
+            .as_deref()
+            .map(|path| artifact::read_text(path, web_evidence::MAX_CAPTURE_BYTES))
+            .transpose()?;
+        data.push((id, text));
+    }
+    let inputs: Vec<_> = data
+        .iter()
+        .map(|(id, headers)| web_evidence::Input {
+            id,
+            headers: headers.as_deref(),
+        })
+        .collect();
+    Ok((web_evidence::analyze(&case, &inputs)?, output))
 }
 
 fn read_bounded(path: &Path) -> Result<String, &'static str> {
@@ -512,6 +559,10 @@ fn dispatch(mut args: impl Iterator<Item = OsString>) -> Result<Output, &'static
                 _ => return Err("unsupported format"),
             };
             (data, take_path(&mut opts, "--output"), 0)
+        }
+        Some("web-evidence") => {
+            let (report, output) = web_evidence_args(args)?;
+            (json(&report)?, output, 0)
         }
         Some("compare") => {
             let mut opts = options(args, &["--before", "--after", "--output"])?;
